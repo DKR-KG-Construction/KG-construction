@@ -1,0 +1,5 @@
+# Preserve the recorded TEST input checksums on Linux and Windows.
+config.yaml text eol=lf
+prompts/extract_v1.txt text eol=lf
+prompts/judge_v1.txt text eol=lf
+schema/schema.json text eol=crlf

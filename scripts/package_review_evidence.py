@@ -11,6 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 DESCRIPTIONS = {
+    "notebooks/00_colab_reproduce.ipynb": "CPU notebook for archived TEST and DEV results",
     "model.lock.json": "Ollama model manifest and weight identity",
     "scripts/build_graph.py": "Pinned document graph builder",
     "README.md": "Project overview and path to the reviewed evidence",
@@ -44,7 +45,7 @@ DESCRIPTIONS = {
     "scripts/download_data.sh": "Pinned dataset download command and attribution",
     "scripts/review_evidence.py": "Offline TEST response audit, provenance joins and proposal scoring",
     "scripts/review_dev_evidence.py": "Offline replay of the fixed five-document DEV judge comparisons",
-    "scripts/plot_review_tradeoff.py": "Draws scope-specific precisionвЂ“retention plots from the tables",
+    "scripts/plot_review_tradeoff.py": "Draws scope-specific precision–retention plots from the tables",
     "scripts/package_review_evidence.py": "Builds the archive and verifies inventory, checksums, links and derived outputs",
     "evidence/reproduction_guide.md": "Reproduction commands, source provenance and evidence index",
     "evidence/quote_support_review.csv": "Codex citation spot-check ratings and rationales, generated separately from the archived annotations",
@@ -90,7 +91,7 @@ def inventory():
         "prompts/judge_compare_v3.txt": "Paired protocol prompt",
         "prompts/judge_document_single.txt": "Document support prompt",
         "prompts/judge_quote_single.txt": "Citation support prompt",
-        "outputs/raw/dev_protocol_fresh.jsonl": "New fixed extraction for DEV IDs 5вЂ“7",
+        "outputs/raw/dev_protocol_fresh.jsonl": "New fixed extraction for DEV IDs 5–7",
         "scripts/compare_judge_options.py": "Live and offline protocol comparison runner",
         "scripts/plot_dev_protocol.py": "Build comparable DEV frontier tables and plots",
         "scripts/score_dev_protocol.py": "Measure decisions against the provisional reference",
@@ -102,7 +103,7 @@ def inventory():
         "evidence/grounded_validation_inputs.json": "Hashes of extraction and provisional labels before judging",
         "evidence/dev_grounded_validation_reference.csv": "Provisional labels recorded before running the judge",
         "evidence/grounded_validation_scores.json": "Grounded acceptance decisions against provisional validation labels",
-        "outputs/raw/dev_grounded_validation.jsonl": "Fixed raw extraction for unseen DEV documents 8вЂ“11",
+        "outputs/raw/dev_grounded_validation.jsonl": "Fixed raw extraction for unseen DEV documents 8–11",
         "scripts/evaluate_grounded_veto.py": "Replay grounded consensus rejection",
         "prompts/judge_document_grounded.txt": "Grounded document support prompt",
         "prompts/judge_quote_grounded.txt": "Grounded quote support prompt",
@@ -142,7 +143,7 @@ def inventory():
             entries[f"results/dev_grounded_veto_{cohort}/{name}"] = (
                 "offline consensus analysis", "Consensus rejection metrics or source dispositions")
     for name in ("automatic", "review_label", "dev_judge"):
-        entries[f"evidence/{name}_tradeoff.svg"] = ("offline analysis", f"PrecisionвЂ“retention figure for {name}")
+        entries[f"evidence/{name}_tradeoff.svg"] = ("offline analysis", f"Precision–retention figure for {name}")
     for path in Path("src/kgrepair").glob("*.py"):
         entries[path.as_posix()] = ("project checkout", f"Existing pipeline module {path.stem}")
     for path in Path("tests").glob("test_*.py"):

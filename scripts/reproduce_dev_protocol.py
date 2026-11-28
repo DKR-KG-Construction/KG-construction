@@ -73,7 +73,7 @@ def verify(out):
         veto = out / f"dev_grounded_veto_{cohort}"
         run("evaluate_grounded_veto", replay, raw_path, Path("evidence") / reference, veto)
         for name in ("summary.json", "sources.csv"):
-            if (veto / name).read_bytes() != (Path("results") / veto.name / name).read_bytes():
+            if (veto / name).read_text(encoding="utf-8") != (Path("results") / veto.name / name).read_text(encoding="utf-8"):
                 raise ValueError(f"Consensus replay differs: {veto.name}/{name}")
         if cohort == "validation":
             scored = score(replay, Path("evidence") / reference)

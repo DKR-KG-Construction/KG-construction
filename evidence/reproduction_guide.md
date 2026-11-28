@@ -55,6 +55,10 @@ if retaining checksum verification of the archive, since the legacy writer omits
 review provenance fields added by the audit. For fresh independent scoring, supply
 the completed independent review files in place of the recovered sheets.
 
+## Reproduce in Google Colab
+
+Copy `review-package.zip` to `MyDrive/DKR_KG_Construction/`. Open [the reproduction notebook](../notebooks/00_colab_reproduce.ipynb) in Colab, select a CPU runtime and run all cells. It verifies the archive, recomputes automatic TEST metrics, scores the completed review sheets and verifies the derived figures and cached DEV comparisons. Results go into a new Drive folder. This path uses the archive as its code and data snapshot.
+
 ## Optional Colab workflow
 
 In the checkout, use notebooks 01 and 02 for configuration setup and TRAIN/DEV selection, then 03 for resumable extraction and 04 for evaluation and annotation. The notebooks share the Google Drive directory `MyDrive/DKR_KG_Construction/`. For manual review, give annotators the [annotation instructions](../docs/annotation_guidelines.md).

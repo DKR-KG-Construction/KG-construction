@@ -32,3 +32,5 @@ Run `bash run.sh test` for the offline suite. The frozen primary TEST sample con
 On the separate human-verified sample, C+S with quote matching achieved **35% reviewed precision at 23% raw-sample retention**. The primary labels originated in an AI-assisted review. Across the full extraction cache, 144 of 500 responses needed recovery or were unusable. [Reviewed results](results/proposal_manual_summary.csv) · [Response quality](evidence/tables/response_quality.csv)
 
 The [technical report](docs/final_report.pdf) describes the measurements and optional judge experiments. The [reproduction guide](evidence/reproduction_guide.md) covers offline reproduction from archived inputs. Use the saved results for exact historical measurements.
+
+To reproduce the published results in Google Colab, open the [CPU reproduction notebook](notebooks/00_colab_reproduce.ipynb) and follow its first cell.
