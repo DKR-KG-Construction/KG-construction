@@ -14,7 +14,11 @@ against your knowledge of the world.
 | `uncertain` | you cannot decide after reading the whole document (ambiguous wording, unclear coreference). Use sparingly; the policy for `uncertain` is set in `config.yaml` (`annotation.uncertain`) |
 
 Rules of thumb
-1. **Quote problems are not label problems.** If the fact is right but the quote is paraphrased or wrong, label the *fact* `correct`. Quote validity is measured separately by step P.
+1. **Document support is the proposal label.** If the full document supports the directed
+   claim and the quote is paraphrased or wrong, label the claim `correct`. The frozen
+   P rule measures normalized quote existence. A separate quote-support review checks
+   whether the cited evidence establishes the entities, relation and direction. Record
+   those judgments in a separate field when that review is performed.
 2. **Duplicates:** if two entities clearly refer to the same thing, label each triple on its own merits.
 3. **Type of the endpoint:** `P27` (country of citizenship) with tail "Berlin" is `incorrect` (a city, not a country).
 4. **Dates:** a different granularity (year vs full date) is `correct` only if it does not contradict the text.
@@ -42,5 +46,7 @@ running TEST.
 
 When both files are returned and complete, run `bash run.sh proposal-score`. It validates the
 assigned rows, reports per-stage manual precision and intervals plus agreement on the overlap,
-and writes `results/proposal_manual_summary.csv`. The older TRAIN pilot/calibration annotation
+and writes `results/proposal_manual_summary.csv`. Score fresh annotations in a separate
+copy to preserve the [recovered score](../results/proposal_manual_summary.csv).
+The older TRAIN pilot/calibration annotation
 files are separate and are not inputs to this proposal TEST scoring step.

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# One command per stage. Usage: bash run.sh <stage>
+# KG extraction and evaluation. Usage: bash run.sh <command>
+#   build [document-id]  extract a DEV document and save its C+S graph
 #   test     unit + end-to-end tests (offline, mock LLM; no GPU, no model needed)
 #   data     download + verify Re-DocRED
-#   pilot    schema + 10-doc pilot on TRAIN + pilot report      (week 1)
+#   pilot    schema + 10-doc pilot on TRAIN + pilot report
 #   train-baseline [N]  extract N TRAIN docs and evaluate nested samples (default 200)
 #   annotate-calibration  draw a separate calibration sample
 #   annotate-train  draw a 50-item TRAIN pilot sample for annotators
@@ -18,7 +19,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export PYTHONPATH=src
-if command -v python >/dev/null 2>&1 && python -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
+if [[ -x .venv/Scripts/python.exe ]]; then
+  PYTHON=.venv/Scripts/python.exe
+elif [[ -x .venv/bin/python ]]; then
+  PYTHON=.venv/bin/python
+elif command -v python >/dev/null 2>&1 && python -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
   PYTHON=python
 elif command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
   PYTHON=python3
@@ -28,6 +33,7 @@ else
 fi
 PY="$PYTHON -m kgrepair"
 case "${1:-}" in
+  build)    shift; "$PYTHON" scripts/build_graph.py "$@" ;;
   test)     "$PYTHON" -m pytest -q tests ;;
   data)     bash scripts/download_data.sh ;;
   pilot)    RAW="${2:-outputs/raw/train_pilot.jsonl}"

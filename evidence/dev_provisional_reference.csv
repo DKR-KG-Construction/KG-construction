@@ -1,0 +1,14 @@
+edge_key,document_support,quote_support,reason,label_source
+2|e2|P463|e1,no,no,Sentences 0 and 2 describe an album by Healey and recording locations. The album is not an organization he belongs to.,AI-assisted provisional
+2|e2|P19|e7,no,no,Sentence 3 identifies Studio 92 as the recording studio. It supplies no birthplace.,AI-assisted provisional
+1|e1|P175|e7,no,no,Sentences 2 and 3 say Alger attended the university and served in the Air Force. Neither statement concerns a performance by the Air Force.,AI-assisted provisional
+0|e1|P175|e2,no,no,Sentences 1 and 4 distinguish Schneider's medals from Gibson's medal. Neither describes Gibson performing a work attributed to Schneider.,AI-assisted provisional
+0|e1|P161|e3,no,no,Sentences 1 and 4 describe sport and coaching. No production or cast membership is described.,AI-assisted provisional
+0|e1|P161|e4,no,no,Sentences 1 and 4 describe sport and coaching. No production or cast membership is described.,AI-assisted provisional
+0|e1|P19|e10,no,no,Sentence 0 names Mediaș as birthplace and sentence 2 names Salt Lake City as an Olympic venue. The citation also changes the source wording.,AI-assisted provisional
+0|e1|P463|e11,no,no,Sentences 4 and 5 distinguish coaching teams from belonging to a country as an organization.,AI-assisted provisional
+0|e1|P27|e11,no,no,Sentence 5 describes coaching the Russian team. The citation describes birth and does not establish Russian citizenship.,AI-assisted provisional
+0|e1|P495|e11,no,no,The head is a person and the relation asks for a work's country of origin. Sentences 0 and 5 do not support the claim.,AI-assisted provisional
+4|e1|P131|e2,uncertain,no,Sentence 0 places the school in Cuba. Whether a sovereign country qualifies as the administrative area is ambiguous under this relation description. The citation is nonverbatim.,AI-assisted provisional
+4|e1|P17|e2,yes,no,Sentence 0 places the school in Cuba. The citation expresses the fact but substitutes ELAM for the full subject and is not a normalized contiguous match.,AI-assisted provisional
+4|e1|P150|e3,no,no,Sentence 5 places the sister school in Venezuela. It does not say the main school contains Venezuela as a subdivision.,AI-assisted provisional

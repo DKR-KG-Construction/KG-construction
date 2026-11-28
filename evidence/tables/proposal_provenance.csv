@@ -1,0 +1,7 @@
+scope,items,quote_exists,quote_exists_rate,quote_rule_pass,document_support_label_set,document_support_yes,document_support_no,document_support_uncertain,document_support_rate_determinate,document_supported_quote_rule_failed,existing_quote_document_label_incorrect,direct_quote_support_scored,direct_quote_support_rate
+all_items,375,328,0.8746666666666667,328,document_support_ai_assisted,68,302,5,0.1837837837837838,4,259,0,
+raw,100,81,0.81,81,document_support_ai_assisted,4,94,2,0.04081632653061224,0,75,0,
+C,100,82,0.82,82,document_support_ai_assisted,13,84,3,0.13402061855670103,3,69,0,
+C+S,100,89,0.89,89,document_support_ai_assisted,23,77,0,0.23,1,67,0,
+C+S+P,100,100,1.0,100,document_support_ai_assisted,35,65,0,0.35,0,65,0,
+second_review_overlap,75,62,0.8266666666666667,62,document_support_second_review,14,61,0,0.18666666666666668,1,49,0,

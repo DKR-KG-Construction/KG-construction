@@ -1,7 +1,6 @@
 
 import argparse
 import csv
-import hashlib
 import json
 import pathlib
 import sys
@@ -28,20 +27,9 @@ FIELDS = [
 
 
 def judge_key(judge, doc, triple, head_names, tail_names, quote_sentence):
-    rel = triple["relation"]
-    spec = judge.schema["relations"].get(rel, {"name": rel, "description": ""})
-    context = judge._context(doc, triple.get("sent_id"), quote_sentence)
-    user = (
-        f"Context:\n{context}\n\nClaim:\n"
-        f"- head: {head_names[0] if head_names else ''}\n"
-        f"- relation: {rel} ({spec['name']}): {spec['description']}\n"
-        f"- tail: {tail_names[0] if tail_names else ''}\n\n"
-        f"Quote cited by the extractor:\n\"{triple['quote']}\""
-    )
-    key = hashlib.sha1(
-        json.dumps([judge.jcfg["model"], judge.system, user], sort_keys=True).encode()
-    ).hexdigest()
+    key, _, context = judge.request(doc, triple, head_names, tail_names, quote_sentence)
     return key, context
+
 
 
 class CachedJudge:
@@ -56,8 +44,10 @@ class CachedJudge:
         verdict = self.judge.cache.get(key)
         if verdict is None:
             self.missing += 1
-            return True, "not_in_original_judge_cache"
-        return bool(verdict["supported"]), str(verdict.get("reason", ""))
+            raise ValueError("Incomplete or incompatible judge cache; cannot reconstruct the rejection audit")
+        if type(verdict.get("supported")) is not bool:
+            raise ValueError("Invalid cached judge verdict")
+        return verdict["supported"], str(verdict.get("reason", ""))
 
 
 def load_candidates(repo, cfg):

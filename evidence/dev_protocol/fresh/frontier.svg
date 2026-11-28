@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="845" height="445" viewBox="0 0 845 445" role="img" aria-labelledby="title desc">
+<title id="title">DEV protocol comparison · automatic gold matching</title><desc id="desc">Three fresh DEV documents (IDs 5–7) Filled = observed frontier · Coincident policies share a point · No uncertainty estimate for this small run</desc>
+<rect width="845" height="445" fill="#fff"/>
+<g font-family="Segoe UI, system-ui, sans-serif">
+<text x="35" y="39" font-size="24" fill="#18263b" font-weight="700">DEV protocol comparison · automatic gold matching</text>
+<text x="35" y="67" font-size="14" fill="#253348" >Three fresh DEV documents (IDs 5–7)</text>
+<line x1="85" y1="93" x2="85" y2="351" stroke="#dce4ed" stroke-width="1" />
+<line x1="85" y1="351" x2="770" y2="351" stroke="#dce4ed" stroke-width="1" />
+<text x="85" y="372" font-size="12" fill="#253348" text-anchor="middle">0%</text>
+<text x="73" y="355" font-size="12" fill="#253348" text-anchor="end">0%</text>
+<line x1="222" y1="93" x2="222" y2="351" stroke="#dce4ed" stroke-width="1" />
+<line x1="85" y1="299.4" x2="770" y2="299.4" stroke="#dce4ed" stroke-width="1" />
+<text x="222" y="372" font-size="12" fill="#253348" text-anchor="middle">20%</text>
+<text x="73" y="303.4" font-size="12" fill="#253348" text-anchor="end">4%</text>
+<line x1="359" y1="93" x2="359" y2="351" stroke="#dce4ed" stroke-width="1" />
+<line x1="85" y1="247.8" x2="770" y2="247.8" stroke="#dce4ed" stroke-width="1" />
+<text x="359" y="372" font-size="12" fill="#253348" text-anchor="middle">40%</text>
+<text x="73" y="251.8" font-size="12" fill="#253348" text-anchor="end">8%</text>
+<line x1="496" y1="93" x2="496" y2="351" stroke="#dce4ed" stroke-width="1" />
+<line x1="85" y1="196.2" x2="770" y2="196.2" stroke="#dce4ed" stroke-width="1" />
+<text x="496" y="372" font-size="12" fill="#253348" text-anchor="middle">60%</text>
+<text x="73" y="200.2" font-size="12" fill="#253348" text-anchor="end">12%</text>
+<line x1="633" y1="93" x2="633" y2="351" stroke="#dce4ed" stroke-width="1" />
+<line x1="85" y1="144.6" x2="770" y2="144.6" stroke="#dce4ed" stroke-width="1" />
+<text x="633" y="372" font-size="12" fill="#253348" text-anchor="middle">80%</text>
+<text x="73" y="148.6" font-size="12" fill="#253348" text-anchor="end">16%</text>
+<line x1="770" y1="93" x2="770" y2="351" stroke="#dce4ed" stroke-width="1" />
+<line x1="85" y1="93" x2="770" y2="93" stroke="#dce4ed" stroke-width="1" />
+<text x="770" y="372" font-size="12" fill="#253348" text-anchor="middle">100%</text>
+<text x="73" y="97" font-size="12" fill="#253348" text-anchor="end">20%</text>
+<line x1="85" y1="93" x2="85" y2="351" stroke="#617287" stroke-width="1" />
+<line x1="85" y1="351" x2="770" y2="351" stroke="#617287" stroke-width="1" />
+<text x="427.5" y="398" font-size="14" fill="#253348" text-anchor="middle">Retained raw triple sources</text>
+<text x="23" y="220" font-size="14" fill="#253348" text-anchor="middle" transform="rotate(-90 23 220)">Precision</text>
+<text x="35" y="428" font-size="12" fill="#253348" >Filled = observed frontier · Coincident policies share a point · No uncertainty estimate for this small run</text>
+<line x1="117.009" y1="93" x2="129.813" y2="166.714" stroke="#6e7c90" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="129.813" y1="166.714" x2="770" y2="265" stroke="#6e7c90" stroke-width="1.5" stroke-dasharray="4 4"/>
+<circle cx="117.009" cy="93" r="5" fill="#493487" stroke="#493487" stroke-width="2"/>
+<text x="126.009" y="83" font-size="13" fill="#493487" font-weight="600">paired doc / paired quote</text>
+<circle cx="123.411" cy="351" r="5" fill="#fff" stroke="#493487" stroke-width="2"/>
+<text x="132.411" y="341" font-size="13" fill="#493487" font-weight="600">separate quote</text>
+<circle cx="129.813" cy="166.714" r="5" fill="#493487" stroke="#493487" stroke-width="2"/>
+<text x="138.813" y="156.714" font-size="13" fill="#493487" font-weight="600">C+S / C+S+P / separate doc</text>
+<circle cx="770" cy="265" r="5" fill="#493487" stroke="#493487" stroke-width="2"/>
+<text x="761" y="255" font-size="13" fill="#493487" font-weight="600" text-anchor="end">raw / C</text>
+</g>
+</svg>

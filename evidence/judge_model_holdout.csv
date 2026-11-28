@@ -1,0 +1,17 @@
+raw_id,label,reason
+12:0,yes,Sentence 0 places Westmere in Guilderland within Albany County.
+12:1,no,Sentence 0 places Westmere inside Albany County. The requested containment is reversed.
+13:0,no,Sentence 4 refers to an application for a municipal judicial position. Chicago did not perform a work attributed to Finnegan.
+13:5,no,Sentence 2 says Finnegan served as an attorney in Cook County. A person does not contain a county as a subdivision.
+13:6,no,Sentences 1 and 4 establish connections to Chicago. They do not make the city a subdivision of Finnegan.
+13:7,no,Sentences 6 to 8 refer to Sidney Yates as another person. He is not an administrative subdivision.
+13:8,no,Sentences 9 and 10 concern a judicial appointment. The court is not a subdivision of the person.
+13:9,no,Sentences 9 and 10 concern a judicial appointment. The court is not a record label.
+13:10,no,Sentence 1 names an educational institution attended by Finnegan. It is not his country of citizenship.
+13:11,no,Sentence 1 names a law school attended by Finnegan. It is not his country of citizenship.
+13:12,no,Sentences 6 to 8 describe Sidney Yates as a fellow representative. He is not an organization Finnegan belongs to.
+13:13,uncertain,Sentences 9 and 10 describe appointment and service as a judge. Whether that counts as membership is ambiguous under the schema wording.
+13:16,uncertain,Sentence 2 directly establishes work in the county. The intended time and meaning of a location relation for a person are unspecified.
+13:17,uncertain,Sentences 1 and 3 establish birth and work in Chicago. The intended time and meaning of a location relation for a person are unspecified.
+13:18,no,Sentences 6 to 8 describe Sidney Yates as another person. He is not an administrative area.
+13:19,no,Sentences 9 and 10 establish judicial service. A court is not an administrative area.

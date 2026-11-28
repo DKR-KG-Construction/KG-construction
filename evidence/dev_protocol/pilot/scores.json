@@ -1,0 +1,66 @@
+{
+  "paired": {
+    "C+S": {
+      "reference_no_decision_yes": 11,
+      "reference_uncertain_decision_yes": 1,
+      "reference_yes_decision_yes": 1
+    },
+    "quote_rule_only": {
+      "reference_no_decision_yes": 8,
+      "reference_no_decision_no": 5
+    },
+    "document": {
+      "reference_no_decision_yes": 11,
+      "reference_uncertain_decision_yes": 1,
+      "reference_yes_decision_yes": 1
+    },
+    "quote": {
+      "reference_no_decision_yes": 8,
+      "reference_no_decision_no": 5
+    },
+    "operations": {
+      "request_records": 13,
+      "attempts": 13,
+      "failed_records": 0,
+      "contradictory_sources": 0,
+      "model_seconds": 52.38,
+      "uncertain_document_sources": 0,
+      "uncertain_quote_sources": 0,
+      "quote_rule_pass_sources": 18,
+      "document_yes_sources": 33,
+      "quote_yes_among_rule_pass_sources": 18
+    }
+  },
+  "separate": {
+    "C+S": {
+      "reference_no_decision_yes": 11,
+      "reference_uncertain_decision_yes": 1,
+      "reference_yes_decision_yes": 1
+    },
+    "quote_rule_only": {
+      "reference_no_decision_yes": 8,
+      "reference_no_decision_no": 5
+    },
+    "document": {
+      "reference_no_decision_yes": 11,
+      "reference_uncertain_decision_yes": 1,
+      "reference_yes_decision_yes": 1
+    },
+    "quote": {
+      "reference_no_decision_yes": 7,
+      "reference_no_decision_no": 6
+    },
+    "operations": {
+      "request_records": 21,
+      "attempts": 21,
+      "failed_records": 0,
+      "contradictory_sources": 0,
+      "model_seconds": 117.086,
+      "uncertain_document_sources": 0,
+      "uncertain_quote_sources": 0,
+      "quote_rule_pass_sources": 18,
+      "document_yes_sources": 33,
+      "quote_yes_among_rule_pass_sources": 17
+    }
+  }
+}

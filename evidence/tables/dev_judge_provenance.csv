@@ -1,0 +1,4 @@
+revision,source_claims,quote_exists,quote_rule_pass,technical_errors,document_yes,document_determinate,quote_yes_on_existing,quote_determinate_on_existing,quote_yes_on_nonexistent,quote_policy_accept
+initial,33,18,18,0,33,33,18,18,2,18
+exact,33,18,18,3,12,30,12,15,0,12
+semantic,33,18,18,0,33,33,18,18,15,18

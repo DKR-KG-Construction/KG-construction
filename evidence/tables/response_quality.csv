@@ -1,0 +1,9 @@
+status,at_output_cap,documents,cache_documents,entities_kept,triples_kept,duplicate_triple_sources,identical_triple_and_citation_sources,empty_quote_sources,parser_dropped_items,prefix_triple_items_discarded,suffix_chars_after_decoded_prefix,discarded_whole_response_chars,gold_in_schema,gold_matched_unique_raw
+valid,False,356,500,2772,3092,95,20,0,0,0,0,0,7563,187
+valid,True,0,500,0,0,0,0,0,0,0,0,0,0,0
+recovered,False,0,500,0,0,0,0,0,0,0,0,0,0,0
+recovered,True,89,500,971,6695,4059,3951,0,0,0,11366,0,2115,58
+unrecoverable,False,0,500,0,0,0,0,0,0,0,0,0,0,0
+unrecoverable,True,55,500,0,0,0,0,0,0,0,0,1539911,1312,0
+request_failure,False,0,500,0,0,0,0,0,0,0,0,0,0,0
+request_failure,True,0,500,0,0,0,0,0,0,0,0,0,0,0

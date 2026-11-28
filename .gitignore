@@ -8,3 +8,4 @@ __pycache__/
 .pytest_cache/
 .venv/
 _test_config.yaml
+!results/proposal_manual_summary.csv

@@ -1,0 +1,35 @@
+{
+  "C+S": {
+    "reference_yes_decision_yes": 1,
+    "reference_no_decision_yes": 4,
+    "reference_uncertain_decision_yes": 1
+  },
+  "quote_rule_only": {
+    "reference_yes_decision_yes": 1,
+    "reference_no_decision_yes": 5
+  },
+  "document": {
+    "reference_yes_decision_unresolved": 1,
+    "reference_no_decision_unresolved": 1,
+    "reference_no_decision_no": 2,
+    "reference_no_decision_yes": 1,
+    "reference_uncertain_decision_yes": 1
+  },
+  "quote": {
+    "reference_yes_decision_unresolved": 1,
+    "reference_no_decision_unresolved": 2,
+    "reference_no_decision_no": 3
+  },
+  "operations": {
+    "request_records": 12,
+    "attempts": 12,
+    "failed_records": 0,
+    "contradictory_sources": 0,
+    "model_seconds": 52.452,
+    "uncertain_document_sources": 2,
+    "uncertain_quote_sources": 3,
+    "quote_rule_pass_sources": 6,
+    "document_yes_sources": 2,
+    "quote_yes_among_rule_pass_sources": 0
+  }
+}
