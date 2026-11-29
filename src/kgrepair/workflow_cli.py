@@ -17,6 +17,8 @@ def add_arguments(parser):
     parser.add_argument('--stage', required=True, choices=(
         'doctor', 'smoke', 'setup', 'data', 'pilot', 'train', 'extract', 'evaluate', 'freeze', 'score', 'replay'))
     parser.add_argument('--mode', choices=('smoke', 'full'), default='full')
+    parser.add_argument('--with-ollama', action='store_true',
+                        help='With --stage smoke, also check live Ollama extraction on three fixture documents.')
     parser.add_argument('--run-dir', type=Path, default=Path('outputs/workflow'),
                         help='Directory for the run. The selected mode is appended to it.')
     parser.add_argument('--split', choices=('train', 'dev', 'test'),
@@ -69,6 +71,8 @@ def doctor(pins):
 
 
 def run_workflow(args):
+    if args.with_ollama and args.stage != 'smoke':
+        raise ValueError('--with-ollama requires --stage smoke.')
     source_id, pins, data_release = project_release()
     if args.stage == 'doctor':
         doctor(pins)
@@ -146,6 +150,8 @@ def run_workflow(args):
         _, _, manifest = w.score_outputs(cfg, raw, sample, output)
         print('Evidence:', manifest)
     elif args.stage == 'smoke':
+        if args.with_ollama:
+            w.ollama_smoke(run, models)
         w.pilot(run, mode, models)
         train()
         w.extract_dev(run, mode, models)

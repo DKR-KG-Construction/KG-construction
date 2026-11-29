@@ -289,7 +289,7 @@ def prompt_bytes(name):
     return (REPO / name).read_bytes()
 
 
-def new_config(run, mode, directory):
+def new_config(run, mode, directory, *, live_extractor=False):
     cfg = base_config()
     set_run_paths(cfg, run, mode, directory)
     for role, name in (('extractor', 'extract.txt'), ('judge', 'judge.txt')):
@@ -297,8 +297,9 @@ def new_config(run, mode, directory):
         cfg[role]['prompt_file'] = name
     cfg['judge']['enabled'] = False
     if mode == 'smoke':
-        for role in ('extractor', 'judge'):
-            cfg[role].update(backend='mock', model='mock')
+        cfg['judge'].update(backend='mock', model='mock')
+        if not live_extractor:
+            cfg['extractor'].update(backend='mock', model='mock')
         cfg['eval'].update(sizes=[5, 10], primary_seed=0, primary_n=10)
         cfg['annotation'].update(n_sample=3, bootstrap=100)
     return cfg
@@ -512,9 +513,9 @@ def fill_smoke_labels(cfg, sample, output):
             write_csv(path, rows)
 
 
-def prepare_candidate(run, mode, directory, docs, relations=None):
+def prepare_candidate(run, mode, directory, docs, relations=None, *, live_extractor=False):
     directory.mkdir(parents=True, exist_ok=True)
-    cfg = new_config(run, mode, directory)
+    cfg = new_config(run, mode, directory, live_extractor=live_extractor)
     if relations is not None:
         cfg['schema']['relations'] = relations
     elif mode == 'smoke':
@@ -537,6 +538,31 @@ def pilot(run, mode, model_store):
         raise RuntimeError(f'No usable pilot response. See the logs and {directory / "parsing_by_doc.csv"}.')
     metrics = common_scope_raw(cfg, raw, docs, set(load_schema(cfg)['relations']))
     write_csv(directory / 'raw_metrics.csv', [metrics])
+
+
+def ollama_smoke(run, model_store):
+    """Verify live extraction on three short fixture documents, with a fresh cache per check."""
+    extractor = base_config()['extractor']
+    if extractor['backend'] != 'ollama' or extractor['model'] not in MODEL_DIGESTS:
+        raise ValueError('The Ollama smoke check requires an Ollama extractor with a pinned model.')
+    docs = load_split(prepare_split(run, 'smoke', 'train'))
+    attempts = run / 'ollama_smoke'
+    attempts.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix='check-', dir=attempts))
+    print_step('Live Ollama smoke artifacts:', directory)
+    cfg = prepare_candidate(run, 'smoke', directory, docs, live_extractor=True)
+    start_models('full', model_store, cfg['extractor']['model'], run=run, stage='ollama_smoke')
+    raw = directory / 'train.jsonl'
+    run_extract(cfg, 'train', 3, 0, raw, log=print_step, progress=Progress('Live Ollama extraction'))
+    diagnostics = write_diagnostics(cfg, raw, directory)
+    metrics = common_scope_raw(cfg, raw, docs, {'P19'})
+    write_csv(directory / 'raw_metrics.csv', [metrics])
+    parsed = diagnostics[0]['documents'] + diagnostics[1]['documents']
+    if parsed != 3 or diagnostics[2]['documents'] or metrics['tp_unique'] == 0:
+        raise RuntimeError(f'Ollama smoke failed. Require three parseable responses and at least one expected '
+                           f'fact. See {directory / "parsing_by_doc.csv"} and {raw}.')
+    print_step(f'Ollama smoke passed: 3 parseable responses, {metrics["tp_unique"]} expected facts extracted.')
+    return directory
 
 
 def relation_specs(ids):

@@ -11,9 +11,11 @@ Set the mode in notebook 01. It saves the prompt, model settings, relation count
 - `smoke` runs on CPU with synthetic data and a mock model. TEST uses synthetic labels to check the scoring workflow.
 - `full` uses Re-DocRED and Ollama. Use a T4 for extraction and semantic judge calls. Complete the manual review sheets to finish scoring.
 
-The default run name is `colab_workflow_v5`. Use a new run name when changing the experiment. To resume an existing run, use the notebooks from its original release, rerun the setup cells of notebook 01 with the original settings, then reopen the interrupted notebook. All run inputs and outputs, including raw and judge caches, are under `MyDrive/DKR_KG_Construction/experiments/<RUN_NAME>/<MODE>/`.
+The default run name is `colab_workflow_v6`. Use a new run name when changing the experiment. To resume an existing run, use the notebooks from its original release, rerun the setup cells of notebook 01 with the original settings, then reopen the interrupted notebook. All run inputs and outputs, including raw and judge caches, are under `MyDrive/DKR_KG_Construction/experiments/<RUN_NAME>/<MODE>/`.
 
 For a first check, use the default CPU runtime, leave `MODE = 'smoke'` in notebook 01 and run all cells in notebooks 01–05. A completed smoke run contains `dev/compare/comparison.csv`, `test/results/auto_metrics.csv`, `test/results/proposal_manual_summary.csv` and `test/evidence_manifest.json`.
+
+Set `SMOKE_WITH_OLLAMA = True` in notebook 01 to also check live extraction on three short synthetic documents. The notebook starts the pinned Ollama service and downloads the extractor if needed. The live responses and diagnostics are saved under `ollama_smoke/` inside the run. The 01–05 smoke metrics still come from the mock backend.
 
 | Notebook | Purpose |
 |---|---|

@@ -97,7 +97,19 @@ $env:PYTHONPATH = 'src'
 On Linux/macOS, create the environment with `python3 -m venv .venv`, activate it with
 `source .venv/bin/activate`, set `export PYTHONPATH=src` and use `python` in the same commands.
 
-The smoke run uses synthetic documents, a mock model and synthetic labels. Scoring completed labels,
+The smoke run uses synthetic documents, a mock model and synthetic labels. To also check live
+extraction, start the pinned Ollama service and run the following in the same environment:
+
+```powershell
+& $py -m kgrepair workflow --stage smoke --with-ollama --run-dir outputs/ollama-check
+```
+
+The live check sends three short synthetic documents through the configured extractor. Each check
+writes fresh raw responses and parsing diagnostics under `outputs/ollama-check/smoke/ollama_smoke/`.
+Look for `Ollama smoke passed` before the synthetic pipeline runs. The first check may need to
+download the extractor. See [Colab smoke options](docs/colab.md#start-a-run) for the notebook equivalent.
+
+Scoring completed labels,
 evaluating fully cached predictions and replay also run on a CPU. For live extraction and semantic
 judging, 16 GB of system RAM and about 10 GB of free disk space are practical starting points. An
 NVIDIA GPU with 6–8 GB of VRAM or a Colab T4 is a practical starting point for the pinned 3B models.
@@ -124,7 +136,7 @@ If a run was started with another source release, use that release to resume it 
 | Flags | Colab | Work and saved outputs |
 |---|---|---|
 | `--stage doctor` | 01 setup | Reports Python package versions, Ollama and visible GPU. |
-| `--stage smoke` | 01–05 with `MODE = 'smoke'` | Checks the full flow on CPU and writes synthetic metrics and evidence. |
+| `--stage smoke` | 01–05 with `MODE = 'smoke'` | Checks the full flow on CPU and writes synthetic metrics and evidence. Add `--with-ollama` for a live extraction check. |
 | `--stage setup` | 01 | Saves `settings.json` and `run_lock.json`. Use `--prompt`, `--train-docs` or `--relation-counts` to override the defaults. |
 | `--stage data --split train` | 01–05 download on demand | Optional prefetch of a pinned Re-DocRED split into `data/`. Omit `--split` to prefetch all splits. |
 | `--stage pilot` | 01 | Checks extraction on up to ten TRAIN documents and writes the pilot cache, raw baseline metrics and parsing diagnostics under `pilot/`. |
