@@ -21,8 +21,29 @@ from kgrepair.judge import Judge
 from kgrepair.schema import build_schema, save_schema
 from kgrepair.stats import cohen_kappa, wilson
 from kgrepair.textutil import norm_alnum, norm_tokens
+from kgrepair.workflow import build_settings
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def test_context_prompt_changes_only_extractor_instructions():
+    base = load_config(ROOT / 'config.yaml')
+    prompt_file = base['extractor']['prompt_file']
+    extractor_prompt = (ROOT / prompt_file).read_text(encoding='utf-8')
+    judge_prompt = (ROOT / base['judge']['prompt_file']).read_text(encoding='utf-8')
+    baseline = build_settings(base, extractor_prompt, judge_prompt, 'baseline', [12], 25, {})
+    context = build_settings(base, extractor_prompt, judge_prompt, 'context', [12], 25, {})
+
+    assert context['prompt_variant'] == 'context'
+    assert baseline['prompts'][prompt_file] == extractor_prompt
+    context_prompt = context['prompts'][prompt_file]
+    assert context_prompt.startswith(extractor_prompt)
+    suffix = context_prompt[len(extractor_prompt):]
+    assert 'immediately preceding or following sentence' in suffix
+    assert 'copy the quote exactly from that sentence' in suffix
+    context['prompt_variant'] = 'baseline'
+    context['prompts'][prompt_file] = extractor_prompt
+    assert context == baseline
 
 
 def make_doc(i):

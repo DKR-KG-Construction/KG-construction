@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import tempfile
 from importlib import metadata
 from pathlib import Path
 
@@ -15,7 +16,8 @@ PROJECT = Path(__file__).resolve().parents[2]
 
 def add_arguments(parser):
     parser.add_argument('--stage', required=True, choices=(
-        'doctor', 'smoke', 'setup', 'data', 'pilot', 'train', 'extract', 'evaluate', 'freeze', 'score', 'replay'))
+        'doctor', 'smoke', 'setup', 'data', 'pilot', 'train', 'compare-prompts', 'extract', 'evaluate',
+        'freeze', 'score', 'replay'))
     parser.add_argument('--mode', choices=('smoke', 'full'), default='full')
     parser.add_argument('--with-ollama', action='store_true',
                         help='With --stage smoke, also check live Ollama extraction on three fixture documents.')
@@ -23,11 +25,11 @@ def add_arguments(parser):
                         help='Directory for the run. The selected mode is appended to it.')
     parser.add_argument('--split', choices=('train', 'dev', 'test'),
                         help='Choose the data split for data, extract or evaluate.')
-    parser.add_argument('--prompt', choices=('baseline', 'compact'), default='baseline', help='Extractor prompt for setup.')
+    parser.add_argument('--prompt', choices=w.PROMPT_VARIANTS, default='baseline', help='Extractor prompt for setup.')
     parser.add_argument('--train-docs', type=int, default=w.DEFAULT_TRAIN_DOCS,
                         help='Number of leading TRAIN documents per candidate (default: %(default)s).')
     parser.add_argument('--relation-counts', type=int, nargs='+', default=list(w.DEFAULT_RELATION_COUNTS),
-                        help='Candidate sizes for setup (default: %(default)s).')
+                        help='Candidate sizes for setup (default: %(default)s). Supply one size for compare-prompts.')
     parser.add_argument('--dev-mode', choices=('compare', 'single'), default='compare')
     parser.add_argument('--profile', default='default', help='Profile to evaluate in DEV single mode.')
     parser.add_argument('--combination', default='C+S', help='C/S/P combination in DEV single mode.')
@@ -70,21 +72,75 @@ def doctor(pins):
     print('Python package lock:', '\n'.join(mismatches) if mismatches else 'all pinned versions match')
 
 
+def build_run_settings(args, variants):
+    base = load_config(args.config)
+    extractor = rpath(base, base['extractor']['prompt_file']).read_text(encoding='utf-8')
+    judge = rpath(base, base['judge']['prompt_file']).read_text(encoding='utf-8')
+    return {variant: w.build_settings(base, extractor, judge, variant, args.relation_counts, args.train_docs,
+                                      w.DEV_PROFILES) for variant in variants}
+
+
+def train_run(run, mode, models, docs=None):
+    if docs is None:
+        docs = load_split(w.prepare_split(run, mode, 'train'))
+    rows = w.select_train(run, mode, models, docs=docs)
+    w.prepare_dev_profiles(run, docs)
+    return rows
+
+
+def compare_prompts(args, home, models, release):
+    if args.mode != 'full':
+        raise ValueError('Use full mode to compare extractor prompts on Re-DocRED.')
+    if len(args.relation_counts) != 1 or not 1 <= args.relation_counts[0] <= 20:
+        raise ValueError('Supply one relation count from 1 to 20, for example --relation-counts 12.')
+    source_id, pins, data_release = release
+    settings_by_prompt = build_run_settings(args, w.PROMPT_VARIANTS)
+    runs = {prompt: home / prompt / 'full' for prompt in settings_by_prompt}
+    for prompt, settings in settings_by_prompt.items():
+        w.save_run_settings(runs[prompt], 'full', settings, data_release, source_id, python_pins=pins)
+
+    w.configure_workflow(settings_by_prompt['baseline'], data_release, source_id, PROJECT)
+    train_path = w.prepare_split(runs['baseline'], 'full', 'train')
+    docs = load_split(train_path)
+    rows = []
+    for index, (prompt, settings) in enumerate(settings_by_prompt.items(), 1):
+        run = runs[prompt]
+        w.print_step(f'Prompt {index}/{len(runs)} ({prompt}): {run}')
+        w.configure_workflow(settings, data_release, source_id, PROJECT)
+        if prompt != 'baseline':
+            path = w.split_path(run, 'full', 'train')
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+                    staged = Path(directory) / path.name
+                    shutil.copyfile(train_path, staged)
+                    staged.replace(path)
+            w.prepare_split(run, 'full', 'train')
+        w.record_runtime(run, 'train')
+        row, = train_run(run, 'full', models, docs)
+        rows.append(dict(prompt=prompt, train_docs=args.train_docs, **row))
+
+    report = home / 'full' / 'prompt_comparison.csv'
+    w.write_csv(report, rows)
+    print('Prompt comparison:', report)
+
+
 def run_workflow(args):
     if args.with_ollama and args.stage != 'smoke':
         raise ValueError('--with-ollama requires --stage smoke.')
-    source_id, pins, data_release = project_release()
+    release = project_release()
+    source_id, pins, data_release = release
     if args.stage == 'doctor':
         doctor(pins)
         return
     mode = 'smoke' if args.stage == 'smoke' else args.mode
     home = args.run_dir.resolve()
     run, models = home / mode, home.parent / 'ollama_models'
+    if args.stage == 'compare-prompts':
+        compare_prompts(args, home, models, release)
+        return
     if args.stage in {'setup', 'smoke'}:
-        base = load_config(args.config)
-        settings = w.build_settings(base, rpath(base, base['extractor']['prompt_file']).read_text(encoding='utf-8'),
-                                    rpath(base, base['judge']['prompt_file']).read_text(encoding='utf-8'),
-                                    args.prompt, args.relation_counts, args.train_docs, w.DEV_PROFILES)
+        settings = build_run_settings(args, (args.prompt,))[args.prompt]
         w.save_run_settings(run, mode, settings, data_release, source_id, python_pins=pins)
     elif args.stage == 'replay':
         if args.archive is None:
@@ -104,11 +160,6 @@ def run_workflow(args):
     w.record_runtime(run, args.stage)
     print('Run:', run)
 
-    def train():
-        docs = load_split(w.prepare_split(run, mode, 'train'))
-        w.select_train(run, mode, models, docs=docs)
-        w.prepare_dev_profiles(run, docs)
-
     def evaluate_test(cache_only=False):
         cfg, raw, sample, output = w.test_setup(run, mode, models, allow_generation=not cache_only)
         w.evaluate_test(cfg, raw, sample, output)
@@ -125,7 +176,7 @@ def run_workflow(args):
     elif args.stage == 'pilot':
         w.pilot(run, mode, models)
     elif args.stage == 'train':
-        train()
+        train_run(run, mode, models)
     elif args.stage == 'extract':
         if args.split == 'dev':
             w.extract_dev(run, mode, models)
@@ -153,7 +204,7 @@ def run_workflow(args):
         if args.with_ollama:
             w.ollama_smoke(run, models)
         w.pilot(run, mode, models)
-        train()
+        train_run(run, mode, models)
         w.extract_dev(run, mode, models)
         if not (run / 'test_selection.json').exists():
             w.evaluate_dev(run, mode, models)

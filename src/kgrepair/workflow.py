@@ -47,6 +47,7 @@ MODEL_DIGESTS = {
 }
 DEFAULT_RELATION_COUNTS = tuple(range(10, 21, 2))
 DEFAULT_TRAIN_DOCS = 25
+PROMPT_VARIANTS = ('baseline', 'compact', 'context')
 EXTRA_RELATIONS = {
     'P527': ('has part', 'head includes tail as a part'),
     'P361': ('part of', 'head is a part of tail'),
@@ -321,11 +322,16 @@ def save_config(directory, cfg):
 
 
 def build_settings(base, extractor_prompt, judge_prompt, prompt_variant, relation_counts, train_docs, dev_profiles):
-    if prompt_variant not in {'baseline', 'compact'}:
-        raise ValueError("Prompt variant must be 'baseline' or 'compact'.")
+    if prompt_variant not in PROMPT_VARIANTS:
+        raise ValueError(f"Use one of these prompt variants: {', '.join(PROMPT_VARIANTS)}.")
     base = copy.deepcopy({key: value for key, value in base.items() if not key.startswith('_')})
     if prompt_variant == 'compact':
         extractor_prompt += '\nKeep the JSON concise. Merge repeated mentions and omit unsupported or ambiguous claims.\n'
+    elif prompt_variant == 'context':
+        extractor_prompt += ('\nInclude distinct supported relations even when their entities are referenced indirectly. '
+                             'When a sentence expresses a relation, use the immediately preceding or following sentence '
+                             'to resolve an unambiguous pronoun or shortened name. Cite the sentence that expresses '
+                             'the relation and copy the quote exactly from that sentence.\n')
     return dict(base_config=base, prompts={base['extractor']['prompt_file']: extractor_prompt,
                                            base['judge']['prompt_file']: judge_prompt},
                 prompt_variant=prompt_variant, train=dict(relation_counts=relation_counts, docs=train_docs),
@@ -623,7 +629,10 @@ def select_train(run, mode, model_store, docs=None):
         comparisons.append(dict(relations=size, coverage_train=sum(frequencies[x] for x in ranked[:size]) /
                                 frequencies.total(), precision=metrics['precision'], recall=metrics['recall'],
                                 f1=metrics['f1'], failed=diagnostics[2]['documents'],
-                                current_run_wall_s=round(time.monotonic() - started, 2)))
+                                current_run_wall_s=round(time.monotonic() - started, 2),
+                                tp_unique=metrics['tp_unique'], gold=metrics['gold'],
+                                recovered=diagnostics[1]['documents'],
+                                at_output_cap=sum(row['at_output_cap'] for row in diagnostics)))
     write_csv(run / 'train' / 'schema_comparison.csv', comparisons)
     usable = [row for row in comparisons if math.isfinite(row['f1'])]
     if not usable:

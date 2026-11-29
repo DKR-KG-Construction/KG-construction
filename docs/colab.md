@@ -11,7 +11,7 @@ Set the mode in notebook 01. It saves the prompt, model settings, relation count
 - `smoke` runs on CPU with synthetic data and a mock model. TEST uses synthetic labels to check the scoring workflow.
 - `full` uses Re-DocRED and Ollama. Use a T4 for extraction and semantic judge calls. Complete the manual review sheets to finish scoring.
 
-The default run name is `colab_workflow_v6`. Use a new run name when changing the experiment. To resume an existing run, use the notebooks from its original release, rerun the setup cells of notebook 01 with the original settings, then reopen the interrupted notebook. All run inputs and outputs, including raw and judge caches, are under `MyDrive/DKR_KG_Construction/experiments/<RUN_NAME>/<MODE>/`.
+The default run name is `colab_workflow_v7`. Use a new run name when changing the experiment. To resume an existing run, use the notebooks from its original release, rerun the setup cells of notebook 01 with the original settings, then reopen the interrupted notebook. All run inputs and outputs, including raw and judge caches, are under `MyDrive/DKR_KG_Construction/experiments/<RUN_NAME>/<MODE>/`.
 
 For a first check, use the default CPU runtime, leave `MODE = 'smoke'` in notebook 01 and run all cells in notebooks 01–05. A completed smoke run contains `dev/compare/comparison.csv`, `test/results/auto_metrics.csv`, `test/results/proposal_manual_summary.csv` and `test/evidence_manifest.json`.
 
@@ -25,9 +25,18 @@ Set `SMOKE_WITH_OLLAMA = True` in notebook 01 to also check live extraction on t
 | [04 DEV comparison and TEST freeze](../notebooks/04_colab_evaluate_annotate.ipynb) | Runs the whole comparison plan or one profile and combination. Saves evidence and freezes the decision. |
 | [05 Frozen TEST evaluation](../notebooks/05_colab_test.ipynb) | Reuses the frozen raw cache or extracts it if missing, evaluates all eight combinations and scores manual labels. Set `CACHED_ONLY = True` for CPU evaluation with complete raw and judge caches. |
 
+## Compare extractor prompts on TRAIN
+
+In notebook 01, set `MODE = 'full'`, `TRAIN_RELATION_COUNTS = [12]` and `TRAIN_DOCS = 25`. Choose
+`baseline`, `compact` or `context` in `PROMPT_VARIANT` and set a separate `RUN_NAME` for each one.
+Run notebook 01 through **Save and activate the run**, then run notebook 02. Each prompt uses the
+same first 25 TRAIN documents and the same 12 relation types. Compare the saved `train/schema_comparison.csv`
+files for precision, recall, F1, unique gold matches, recovered responses and responses at the token limit.
+Activate the winning run from notebook 01 before continuing with notebook 03.
+
 ## DEV repair options
 
-Keep `DEV_MODE = 'compare'` to evaluate 16 entries: the eight base combinations and eight targeted variants. Compare each variant with the corresponding default combination on the same documents and seeds. The rule variants run on CPU from the raw cache. Only `p_semantic` uses the judge. Set `DEV_MODE = 'single'` and choose `SINGLE_PROFILE` and `SINGLE_CONFIG` to evaluate one option. Changing the extractor prompt requires a new extraction run. Notebook 01 offers `baseline` and `compact` prompts. Notebook 02 holds the selected prompt fixed while comparing relation counts.
+Keep `DEV_MODE = 'compare'` to evaluate 16 entries: the eight base combinations and eight targeted variants. Compare each variant with the corresponding default combination on the same documents and seeds. The rule variants run on CPU from the raw cache. Only `p_semantic` uses the judge. Set `DEV_MODE = 'single'` and choose `SINGLE_PROFILE` and `SINGLE_CONFIG` to evaluate one option. Changing the extractor prompt requires a new extraction run.
 
 | Profile | Repair setting | Default DEV comparison |
 |---|---|---|

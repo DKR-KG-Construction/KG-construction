@@ -141,6 +141,7 @@ If a run was started with another source release, use that release to resume it 
 | `--stage data --split train` | 01–05 download on demand | Optional prefetch of a pinned Re-DocRED split into `data/`. Omit `--split` to prefetch all splits. |
 | `--stage pilot` | 01 | Checks extraction on up to ten TRAIN documents and writes the pilot cache, raw baseline metrics and parsing diagnostics under `pilot/`. |
 | `--stage train` | 02 | Compares 10, 12, 14, 16, 18 and 20 relation types. Saves `train/schema_comparison.csv`, the selected schema and the C/S/P profiles. |
+| `--stage compare-prompts --relation-counts 12` | See [Colab prompt runs](docs/colab.md#compare-extractor-prompts-on-train) | Compares all three prompts at one schema size. Saves a combined `prompt_comparison.csv`. |
 | `--stage extract --split dev` | 03 | Saves resumable raw baseline predictions under `raw/` and parsing diagnostics under `dev/`. |
 | `--stage evaluate --split dev` | 04 | Compares eight default combinations and eight targeted repair variants on the same raw cache. Writes `dev/compare/comparison.csv` and opens a shared citation-support review sheet. |
 | `--stage freeze` | 04 | After the DEV review, saves `test_selection.json` and hashes the selected config, schema, prompts, data and decision. |
@@ -155,6 +156,30 @@ default, the extractor runs on the same first 25 TRAIN documents for each candid
 runs for six candidates). Use `--train-docs` at setup to change this count. The selected base
 prompt stays fixed while its relation list changes. The candidates use the same gold scope and the
 selection maximizes raw F1, with fewer relations breaking ties. The workflow uses a fixed model.
+
+### Compare extractor prompts on TRAIN
+
+`baseline` uses the original instructions. `compact` asks the model to shorten the response and omit
+ambiguous claims. `context` asks the model to resolve a pronoun or shortened name using an adjacent
+sentence and quote the single sentence that expresses the relation.
+
+With Ollama running, compare all three prompts at 12 relation types on the same first 25 TRAIN
+documents with one command.
+
+```powershell
+& $py -m kgrepair workflow --stage compare-prompts --relation-counts 12 --run-dir outputs/prompt-comparison-12
+```
+
+This makes 75 extraction requests on a fresh run. Supply one relation count and optionally
+`--train-docs` to change the number of documents per prompt. Repeat the same command in the same
+directory to resume from the saved responses.
+
+The combined `outputs/prompt-comparison-12/full/prompt_comparison.csv` reports precision, recall, F1,
+unique gold matches (`tp_unique`), recoveries and responses at the token limit. Each prompt has its own
+run under `outputs/prompt-comparison-12/<prompt>/`. Pass the chosen prompt's directory via `--run-dir`
+when running `--stage extract --split dev`, for example `--run-dir outputs/prompt-comparison-12/context`.
+
+### Evaluate repair profiles on DEV
 
 On DEV, each targeted repair variant changes one stage and is compared with the same default
 combination on the same documents. If a sample contains gold facts and the filter returns zero
