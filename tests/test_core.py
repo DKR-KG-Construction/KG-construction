@@ -2,6 +2,7 @@
 import copy
 import csv
 import json
+import math
 import pathlib
 
 import pytest
@@ -10,7 +11,7 @@ import yaml
 from kgrepair.annotate import (sample_annotation, sample_proposal_annotation, score_annotation,
                                score_proposal_annotation)
 from kgrepair.config import load_config
-from kgrepair.evaluate import evaluate_all, sample_docs
+from kgrepair.evaluate import COUNT_KEYS, aggregate, evaluate_all, sample_docs
 from kgrepair.extract import attach_ids, load_raw, parse_extraction, run_extract
 from kgrepair.freeze import assert_test_frozen, freeze_test_configuration
 from kgrepair.matching import match_names
@@ -87,6 +88,11 @@ def test_provenance_rule_reasons():
     assert provenance_rule({"quote": "Ada", "sent_id": 0}, sents, doc, pc)[1] == "quote_too_short"
     assert provenance_rule({"quote": "born in Paris", "sent_id": 0}, sents, doc, pc)[1] == "quote_not_found"
     assert provenance_rule({"quote": "born in London", "sent_id": 0}, sents, doc, pc)[0] is True
+    endpoint_rule = {**pc, "require_endpoints_in_quote": True}
+    assert provenance_rule({"quote": "born in London", "sent_id": 0}, sents, doc, endpoint_rule,
+                           ["Ada"], ["London"])[1] == "endpoints_not_in_quote"
+    assert provenance_rule({"quote": "Ada was born in London", "sent_id": 0}, sents, doc, endpoint_rule,
+                           ["Ada"], ["London"])[0] is True
 
 
 def test_judge_context_prefers_sentence_containing_quote():
@@ -120,6 +126,15 @@ def test_canonicalize_leaves_ambiguous_and_non_person_alone():
     assert node_of["e4"] != node_of["e5"]                             # LOC containment is off
 
 
+def test_canonicalize_can_require_same_type_for_exact_matches():
+    ents = [E("e1", "Washington", "PER"), E("e2", "Washington", "LOC"),
+            E("e3", "George Washington", "PER")]
+    default, _ = canonicalize(ents, {})
+    same_type, _ = canonicalize(ents, {"exact_same_type": True})
+    assert default["e1"] == default["e2"]
+    assert same_type["e1"] == same_type["e3"] != same_type["e2"]
+
+
 # ---- S -----------------------------------------------------------------------------------------
 def test_schema_check_reasons(cfg):
     from kgrepair.schema import load_schema
@@ -130,6 +145,13 @@ def test_schema_check_reasons(cfg):
     assert ck("a", "P19", "b") is None
     assert ck("b", "P19", "a") == "wrong_direction"
     assert ck("a", "P19", "c") == "type_incompatible"
+    assert ck("a", "P9999", "b") == "unknown_relation"
+    assert ck("a", "P19", "zzz") == "missing_entity"
+    assert ck("a", "P19", "a") == "self_loop"
+    assert ck("d", "P19", "b") == "unknown_entity_type"
+    sc["check_type_pairs"] = False
+    assert ck("b", "P19", "a") is None
+    assert ck("a", "P19", "c") is None
     assert ck("a", "P9999", "b") == "unknown_relation"
     assert ck("a", "P19", "zzz") == "missing_entity"
     assert ck("a", "P19", "a") == "self_loop"
@@ -197,9 +219,14 @@ def test_wilson_and_kappa():
 # ---- end to end -----------------------------------------------------------------------------------
 def test_end_to_end_with_mock(cfg, tmp_path):
     raw = tmp_path / "raw" / "dev.jsonl"
-    run_extract(cfg, "dev", 20, 0, raw, log=lambda *_: None)
+    run_extract(cfg, "dev", 8, 0, raw, log=lambda *_: None)
+    progress = []
+    run_extract(cfg, "dev", 20, 0, raw, log=lambda *_: None, progress=lambda *args: progress.append(args))
+    assert progress == [(done, 20, 8) for done in range(8, 21)]
     n_lines = len(raw.read_text().splitlines())
-    run_extract(cfg, "dev", 20, 0, raw, log=lambda *_: None)             # resume: nothing re-run
+    progress.clear()
+    run_extract(cfg, "dev", 20, 0, raw, log=lambda *_: None, progress=lambda *args: progress.append(args))
+    assert progress == [(20, 20, 20)]
     assert len(raw.read_text().splitlines()) == n_lines == 20
     cfg["extractor"]["max_tokens"] += 1
     with pytest.raises(ValueError, match="different extractor configuration"):
@@ -208,7 +235,9 @@ def test_end_to_end_with_mock(cfg, tmp_path):
     recs = load_raw(raw)
     assert all(r["parsed"] is not None for r in recs.values())
 
-    rows, _ = evaluate_all(cfg, raw, "dev", "all", log=lambda *_: None)
+    progress.clear()
+    rows, _ = evaluate_all(cfg, raw, "dev", "all", log=lambda *_: None, progress=lambda *args: progress.append(args))
+    assert progress == [(done, 20) for done in range(21)]
     by = {(r["config"], r["n_docs"], r["seed"]): r for r in rows}
     names = {r["config"] for r in rows}
     assert names == {"raw", "C", "S", "P", "C+S", "C+P", "S+P", "C+S+P"}
@@ -226,6 +255,12 @@ def test_end_to_end_with_mock(cfg, tmp_path):
                                  results_dir=tmp_path / "results" / "train")
     assert {r["config"] for r in train_rows} == {"raw", "C", "C+S", "C+S+P"}
     assert (tmp_path / "results" / "train" / "auto_metrics.csv").exists()
+
+    single, _ = evaluate_all(cfg, raw, "dev", "C+S", log=lambda *_: None,
+                             results_dir=tmp_path / "results" / "single")
+    assert len(single) == 10 and all(row["config"] == "C+S" for row in single)
+    with pytest.raises(ValueError, match="Unknown or empty repair combination"):
+        evaluate_all(cfg, raw, "dev", "invalid", log=lambda *_: None)
 
     pilot_report(cfg, raw, "train", log=lambda *_: None)
     pilot_rows = list(csv.DictReader(open(tmp_path / "results" / "pilot_metrics.csv", encoding="utf-8")))
@@ -272,8 +307,12 @@ def test_end_to_end_with_mock(cfg, tmp_path):
     proposal_raw = tmp_path / "raw" / "test.jsonl"
     run_extract(cfg, "test", 30, 0, proposal_raw, log=lambda *_: None)
     proposal_dir = tmp_path / "proposal"
+    progress.clear()
     sample_proposal_annotation(cfg, proposal_raw, log=lambda *_: None, n_per_stage=2,
-                               overlap_frac=0.5, use_judge=False, out_dir=proposal_dir)
+                               overlap_frac=0.5, use_judge=False, out_dir=proposal_dir,
+                               progress=lambda *args: progress.append(args))
+    sampled_docs = len(set().union(*(sample_docs(range(30), 10, seed) for seed in range(5))))
+    assert progress == [(done, sampled_docs) for done in range(sampled_docs + 1)]
     proposal_key = json.loads((proposal_dir / "key.json").read_text())
     assert proposal_key["split"] == "test"
     assert proposal_key["stage_sample_sizes"] == {"raw": 2, "C": 2, "C+S": 2, "C+S+P": 2}
@@ -355,11 +394,16 @@ def test_test_raw_requires_complete_frozen_extraction(cfg):
         validate_test_raw(cfg, records, schema, list(range(30)))
 
 
-def test_f1_is_zero_when_predictions_have_no_correct_matches():
-    from kgrepair.evaluate import aggregate, COUNT_KEYS
+@pytest.mark.parametrize("edges", [0, 3])
+def test_f1_is_zero_when_gold_has_facts_but_no_predictions_match(edges):
     counts = dict.fromkeys(COUNT_KEYS, 0)
-    counts.update(edges=3, gold=4, raw_total=3)
-    assert aggregate([counts])["f1"] == 0.0
+    counts.update(edges=edges, gold=4, raw_total=3)
+    metrics = aggregate([counts])
+    assert metrics["recall"] == metrics["f1"] == 0.0
+    if edges == 0:
+        assert math.isnan(metrics["precision"])
+    else:
+        assert metrics["precision"] == 0.0
 
 
 @pytest.mark.parametrize("value", ["false", 0, None])

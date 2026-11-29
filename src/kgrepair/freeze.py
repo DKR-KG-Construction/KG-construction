@@ -14,9 +14,10 @@ def _relative_to_root(root, path):
     root = pathlib.Path(root).resolve()
     path = pathlib.Path(path).resolve()
     try:
-        return path.relative_to(root)
-    except ValueError:
         return pathlib.Path(os.path.relpath(path, root))
+    except ValueError:
+        # Windows cannot express a path on another drive relative to the project root.
+        return path
 
 
 def _sha256(path):

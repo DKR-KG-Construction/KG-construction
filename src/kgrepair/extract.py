@@ -166,7 +166,8 @@ def validate_test_raw(cfg, raw, schema, docs):
             raise ValueError(f'TEST raw record {doc_id} has a different split or extractor fingerprint')
 
 
-def run_extract(cfg, split, n, start, out_path, log=print):
+def run_extract(cfg, split, n, start, out_path, log=print, *, progress=None):
+    """Report completed, requested, and cached document counts when a callback is supplied."""
     if split == "test":
         from .freeze import assert_test_frozen
         assert_test_frozen(cfg)
@@ -194,8 +195,11 @@ def run_extract(cfg, split, n, start, out_path, log=print):
                 if record.get("error") is None and record.get("raw") is not None:
                     done.add(record["doc_id"])
     todo = [i for i in ids if i not in done]
-    log(f"{len(ids)} docs requested, {len(done & set(ids))} already done, {len(todo)} to run "
+    cached = len(ids) - len(todo)
+    log(f"{len(ids)} docs requested, {cached} already done, {len(todo)} to run "
         f"(model={cfg['extractor']['model']}, fingerprint={fp})")
+    if progress:
+        progress(cached, len(ids), cached)
     t0 = time.time()
     with open(out_path, "a", encoding="utf-8") as f:
         for k, i in enumerate(todo, 1):
@@ -217,6 +221,8 @@ def run_extract(cfg, split, n, start, out_path, log=print):
                 rec.update(raw=None, usage=None, latency=None, error=last)
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
-            if k % 10 == 0 or k == len(todo):
+            if progress:
+                progress(cached + k, len(ids), cached)
+            elif k % 10 == 0 or k == len(todo):
                 el = time.time() - t0
                 log(f"  {k}/{len(todo)} done, {el:.0f}s elapsed, ~{el / k * (len(todo) - k):.0f}s left")

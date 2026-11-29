@@ -1,0 +1,155 @@
+"""Command line access to the same stages used in the Colab notebooks."""
+
+import hashlib
+import json
+import shutil
+from importlib import metadata
+from pathlib import Path
+
+from . import workflow as w
+from .config import load_config, rpath
+from .data import load_split
+
+PROJECT = Path(__file__).resolve().parents[2]
+
+
+def add_arguments(parser):
+    parser.add_argument('--stage', required=True, choices=(
+        'doctor', 'smoke', 'setup', 'data', 'pilot', 'train', 'extract', 'evaluate', 'freeze', 'score', 'replay'))
+    parser.add_argument('--mode', choices=('smoke', 'full'), default='full')
+    parser.add_argument('--run-dir', type=Path, default=Path('outputs/workflow'),
+                        help='Directory for the run. The selected mode is appended to it.')
+    parser.add_argument('--split', choices=('train', 'dev', 'test'),
+                        help='Choose the data split for data, extract or evaluate.')
+    parser.add_argument('--prompt', choices=('baseline', 'compact'), default='baseline', help='Extractor prompt for setup.')
+    parser.add_argument('--train-docs', type=int, default=w.DEFAULT_TRAIN_DOCS,
+                        help='Number of leading TRAIN documents per candidate (default: %(default)s).')
+    parser.add_argument('--relation-counts', type=int, nargs='+', default=list(w.DEFAULT_RELATION_COUNTS),
+                        help='Candidate sizes for setup (default: %(default)s).')
+    parser.add_argument('--dev-mode', choices=('compare', 'single'), default='compare')
+    parser.add_argument('--profile', default='default', help='Profile to evaluate in DEV single mode.')
+    parser.add_argument('--combination', default='C+S', help='C/S/P combination in DEV single mode.')
+    parser.add_argument('--cached-only', action='store_true',
+                        help='Evaluate TEST from its existing raw and judge caches, without Ollama.')
+    parser.add_argument('--archive', type=Path, help='Unpacked historical package or complete portable run for replay.')
+
+
+def project_release():
+    requirements = PROJECT / 'requirements.txt'
+    sources = sorted((PROJECT / 'src/kgrepair').glob('*.py')) + [requirements, PROJECT / 'scripts/CHECKSUMS.sha256',
+                                                             PROJECT / 'scripts/download_data.sh']
+    inventory = {p.relative_to(PROJECT).as_posix(): p.read_text(encoding='utf-8') for p in sources}
+    source_id = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
+    pins = [line for line in requirements.read_text(encoding='utf-8').splitlines() if line and not line.startswith('#')]
+    return source_id, pins, w.dataset_release(PROJECT)
+
+
+def doctor(pins):
+    print('NVIDIA GPU (name, total VRAM, free VRAM, driver):', w.gpu_details() or 'unavailable')
+    print('Ollama executable:', shutil.which('ollama') or 'unavailable')
+    print('Required Ollama version:', w.OLLAMA_VERSION)
+    if w.ollama_ready():
+        print('Active Ollama:', w.ollama_api('version')['version'])
+        tags = {item['name']: item['digest'].removeprefix('sha256:') for item in w.ollama_api('tags')['models']}
+        for model, expected in w.MODEL_DIGESTS.items():
+            print(model, 'verified' if tags.get(model) == expected else 'missing' if model not in tags else 'digest mismatch')
+    else:
+        print('Ollama service: unavailable at 127.0.0.1:11434')
+    print('Python:', w.platform.python_version())
+    mismatches = []
+    for pin in pins:
+        name, expected = pin.split('==', 1)
+        try:
+            current = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            current = 'missing'
+        if current != expected:
+            mismatches.append(f'{name}: {current}, expected {expected}')
+    print('Python package lock:', '\n'.join(mismatches) if mismatches else 'all pinned versions match')
+
+
+def run_workflow(args):
+    source_id, pins, data_release = project_release()
+    if args.stage == 'doctor':
+        doctor(pins)
+        return
+    mode = 'smoke' if args.stage == 'smoke' else args.mode
+    home = args.run_dir.resolve()
+    run, models = home / mode, home.parent / 'ollama_models'
+    if args.stage in {'setup', 'smoke'}:
+        base = load_config(args.config)
+        settings = w.build_settings(base, rpath(base, base['extractor']['prompt_file']).read_text(encoding='utf-8'),
+                                    rpath(base, base['judge']['prompt_file']).read_text(encoding='utf-8'),
+                                    args.prompt, args.relation_counts, args.train_docs, w.DEV_PROFILES)
+        w.save_run_settings(run, mode, settings, data_release, source_id, python_pins=pins)
+    elif args.stage == 'replay':
+        if args.archive is None:
+            raise ValueError('--stage replay requires --archive pointing to the original files.')
+        run.mkdir(parents=True, exist_ok=True)
+        w.SOURCE_ID = source_id
+        w.record_runtime(run, 'replay', python_pins=pins)
+        cfg, raw, sample, output = w.test_setup(run, 'full', models, args.archive.resolve())
+        w.evaluate_test(cfg, raw, sample, output)
+        _, _, manifest = w.score_outputs(cfg, raw, sample, output)
+        print('Evidence:', manifest)
+        return
+    else:
+        settings, _ = w.load_run_settings(run, mode, source_id)
+
+    w.configure_workflow(settings, data_release, source_id, PROJECT)
+    w.record_runtime(run, args.stage)
+    print('Run:', run)
+
+    def train():
+        docs = load_split(w.prepare_split(run, mode, 'train'))
+        w.select_train(run, mode, models, docs=docs)
+        w.prepare_dev_profiles(run, docs)
+
+    def evaluate_test(cache_only=False):
+        cfg, raw, sample, output = w.test_setup(run, mode, models, allow_generation=not cache_only)
+        w.evaluate_test(cfg, raw, sample, output)
+        if mode == 'smoke':
+            w.fill_smoke_labels(cfg, sample, output)
+        _, _, manifest = w.score_outputs(cfg, raw, sample, output)
+        print('Evidence:', manifest)
+
+    if args.stage == 'setup':
+        return
+    if args.stage == 'data':
+        for split in (args.split,) if args.split else ('train', 'dev', 'test'):
+            print(w.prepare_split(run, mode, split))
+    elif args.stage == 'pilot':
+        w.pilot(run, mode, models)
+    elif args.stage == 'train':
+        train()
+    elif args.stage == 'extract':
+        if args.split == 'dev':
+            w.extract_dev(run, mode, models)
+        elif args.split == 'test':
+            w.extract_test_baseline(run, mode, models)
+        else:
+            raise ValueError('Choose --split dev or --split test. Use pilot or train for TRAIN extraction.')
+    elif args.stage == 'evaluate':
+        if args.split == 'dev':
+            if args.cached_only:
+                raise ValueError('--cached-only applies to TEST evaluation. For CPU DEV evaluation select a profile without the judge.')
+            job = w.evaluate_dev(run, mode, models, args.dev_mode, args.profile, args.combination)
+            print('DEV comparison:', job / 'comparison.csv')
+        elif args.split == 'test':
+            evaluate_test(args.cached_only)
+        else:
+            raise ValueError('Choose --split dev or --split test.')
+    elif args.stage == 'freeze':
+        w.freeze_decision(run, mode)
+    elif args.stage == 'score':
+        cfg, raw, sample, output = w.test_setup(run, mode, models, allow_generation=False)
+        _, _, manifest = w.score_outputs(cfg, raw, sample, output)
+        print('Evidence:', manifest)
+    elif args.stage == 'smoke':
+        w.pilot(run, mode, models)
+        train()
+        w.extract_dev(run, mode, models)
+        if not (run / 'test_selection.json').exists():
+            w.evaluate_dev(run, mode, models)
+            w.freeze_decision(run, mode)
+        evaluate_test()

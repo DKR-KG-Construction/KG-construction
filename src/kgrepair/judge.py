@@ -15,10 +15,12 @@ JUDGE_SCHEMA = {"type": "object", "required": ["supported", "reason"],
 class Judge:
     def __init__(self, cfg, schema):
         self.cfg, self.jcfg, self.schema = cfg, cfg["judge"], schema
-        self.backend = make_backend(self.jcfg)
+        self.cache_only = cfg.get('_judge_cache_only', False)
+        self.backend = None if self.cache_only else make_backend(self.jcfg)
         self.system = rpath(cfg, self.jcfg["prompt_file"]).read_text(encoding="utf-8")
         self.path = pathlib.Path(rpath(cfg, cfg["paths"]["judge_cache"]))
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.cache_only:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         self.cache = {}
         if self.path.exists():
             with open(self.path, encoding="utf-8") as f:
@@ -53,6 +55,8 @@ class Judge:
             if type(r.get('supported')) is bool:
                 return r['supported'], r.get('reason', '')
             del self.cache[key]
+        if self.cache_only:
+            raise ValueError(f'Missing cached judgment {key} in {self.path}. Replay requires the original judge cache.')
         meta = {"kind": "judge", "doc": doc, "head_names": head_names, "tail_names": tail_names,
                 "relation": rel, "raw_id": triple["raw_id"], "matching": self.cfg.get("matching", {})}
         last = "judge_error"
@@ -69,11 +73,13 @@ class Judge:
                 if not isinstance(obj.get('reason'), str):
                     raise ValueError('judge reason field must be a string')
                 supported, reason = obj['supported'], obj['reason']
-                rec = {"key": key, "supported": supported, "reason": reason, "model": self.jcfg["model"]}
-                self.cache[key] = rec
-                with open(self.path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                return supported, reason
+                break
             except Exception as e:
                 last = f"judge_error: {type(e).__name__}"
-        return self.jcfg.get("on_error", "reject") == "accept", last
+        else:
+            supported, reason = self.jcfg.get("on_error", "reject") == "accept", last
+        rec = {"key": key, "supported": supported, "reason": reason, "model": self.jcfg["model"]}
+        self.cache[key] = rec
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return supported, reason

@@ -1,5 +1,6 @@
 data/Re-DocRED/
 outputs/
+/output_external_run/
 results/*
 !results/pilot_metrics.csv
 annotation/

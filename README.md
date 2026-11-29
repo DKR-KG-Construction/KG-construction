@@ -78,52 +78,116 @@ context; its annotation-pending status describes the period before this scoring 
 
 ## Install
 
-Requirements: Python 3.11+, Git, Git Bash for the shell runner, and Ollama for new LLM extraction.
-Ollama is not needed to score existing annotation files or evaluate cached outputs with the
-current judge-disabled configuration.
+Use 64-bit CPython 3.11–3.14. The CLI and the [Colab notebooks](docs/colab.md) use
+the same pipeline in `src/kgrepair/workflow.py`. `requirements.txt` pins all Python dependencies,
+including test tools. The notebooks embed these pins and install them from PyPI when needed.
+For tests, run `python -m pytest -q tests` with `src` on `PYTHONPATH`.
 
-From Git Bash on Windows:
+From the repository root in PowerShell:
 
-```bash
-git clone https://github.com/DKR-KG-Construction/KG-construction.git
-cd KG-construction
-python -m venv .venv
-source .venv/Scripts/activate
-python -m pip install -r requirements.lock
-bash run.sh test
+```powershell
+py -m venv .venv
+$py = '.\.venv\Scripts\python.exe'
+& $py -m pip install -r requirements.txt
+$env:PYTHONPATH = 'src'
+& $py -m kgrepair workflow --stage doctor
+& $py -m kgrepair workflow --stage smoke
 ```
 
-On Linux/macOS, activate with `source .venv/bin/activate`. Direct dependencies are in
-`requirements.txt`; `requirements.lock` pins the environment. Tests use synthetic data and mock
-models; HTTP backend checks use a local fake server. Test outputs are not experimental results.
+On Linux/macOS, create the environment with `python3 -m venv .venv`, activate it with
+`source .venv/bin/activate`, set `export PYTHONPATH=src` and use `python` in the same commands.
 
-## Reproduce the frozen experiment from a clean checkout
+The smoke run uses synthetic documents, a mock model and synthetic labels. Scoring completed labels,
+evaluating fully cached predictions and replay also run on a CPU. For live extraction and semantic
+judging, 16 GB of system RAM and about 10 GB of free disk space are practical starting points. An
+NVIDIA GPU with 6–8 GB of VRAM or a Colab T4 is a practical starting point for the pinned 3B models.
+An RTX 3050 with 4 GB may offload some layers to the CPU, especially with the 12,288-token extraction
+context. The ten-document pilot gives a machine-specific runtime estimate. Run `ollama ps` during
+inference to check GPU/CPU placement. [Ollama GPU support](https://docs.ollama.com/gpu) ·
+[Ollama context length](https://docs.ollama.com/context-length) · [RTX 3050 specifications](https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3050/)
 
-The repository includes the selected configuration, prompts, TRAIN schema, and TEST freeze
-manifest. Dataset files and generated artifacts must be obtained or recreated separately.
-Run the following from Git Bash with the environment activated and Ollama running:
+For a new full run, start Ollama `0.13.5` at `127.0.0.1:11434` and ensure its executable is on
+`PATH`. If necessary, unpack the Windows ZIP from the pinned release and run `ollama serve`.
+`doctor` reports the running version, visible NVIDIA GPU and installed model digests. The first
+stage that needs a model pulls it if absent and verifies its digest. The extractor is `qwen2.5:3b`.
+Only semantic provenance uses `llama3.2:3b`. Colab installs the pinned Linux release automatically.
+[Ollama 0.13.5 release assets](https://github.com/ollama/ollama/releases/expanded_assets/v0.13.5)
 
-```bash
-bash run.sh data
-ollama pull qwen2.5:3b
-bash run.sh extract-test
-bash run.sh evaluate-test
-bash run.sh proposal-sample
+## Run each stage
+
+Append the flags below to `& $py -m kgrepair workflow` in the PowerShell session above, or to
+`python -m kgrepair workflow` after activating the Linux/macOS environment. Full runs are stored
+under `outputs/workflow/full` and the smoke run under `outputs/workflow/smoke`.
+Use `--run-dir outputs/my-run` on every command for a named run. The mode is appended to that path.
+If a run was started with another source release, use that release to resume it or use a new run directory.
+
+| Flags | Colab | Work and saved outputs |
+|---|---|---|
+| `--stage doctor` | 01 setup | Reports Python package versions, Ollama and visible GPU. |
+| `--stage smoke` | 01–05 with `MODE = 'smoke'` | Checks the full flow on CPU and writes synthetic metrics and evidence. |
+| `--stage setup` | 01 | Saves `settings.json` and `run_lock.json`. Use `--prompt`, `--train-docs` or `--relation-counts` to override the defaults. |
+| `--stage data --split train` | 01–05 download on demand | Optional prefetch of a pinned Re-DocRED split into `data/`. Omit `--split` to prefetch all splits. |
+| `--stage pilot` | 01 | Checks extraction on up to ten TRAIN documents and writes the pilot cache, raw baseline metrics and parsing diagnostics under `pilot/`. |
+| `--stage train` | 02 | Compares 10, 12, 14, 16, 18 and 20 relation types. Saves `train/schema_comparison.csv`, the selected schema and the C/S/P profiles. |
+| `--stage extract --split dev` | 03 | Saves resumable raw baseline predictions under `raw/` and parsing diagnostics under `dev/`. |
+| `--stage evaluate --split dev` | 04 | Compares eight default combinations and eight targeted repair variants on the same raw cache. Writes `dev/compare/comparison.csv` and opens a shared citation-support review sheet. |
+| `--stage freeze` | 04 | After the DEV review, saves `test_selection.json` and hashes the selected config, schema, prompts, data and decision. |
+| `--stage extract --split test` | 03 with `SPLIT = 'test'` | Optional explicit TEST extraction after freeze. Saves `raw/test.jsonl`. |
+| `--stage evaluate --split test` | 05 | Evaluates all eight combinations on nested TEST samples of 25, 50, 100 and 200 documents across five seeds. Reuses TEST raw outputs if present. Writes automatic metrics and the annotation sheets. |
+| `--stage evaluate --split test --cached-only` | 05 with `CACHED_ONLY = True` | Evaluates using the frozen raw cache and any required judge cache on CPU. |
+| `--stage score` | 05 final cell | Scores completed manual reviews on CPU and writes the manual evidence and plot. |
+| `--stage replay --archive PATH` | 05 with `HISTORICAL_PACKAGE` | Replays an unpacked historical package or completed portable run on CPU and writes `historical_test/`. |
+
+TRAIN relation frequencies and schema type-pair statistics come from all 3,053 documents. By
+default, the extractor runs on the same first 25 TRAIN documents for each candidate (150 document
+runs for six candidates). Use `--train-docs` at setup to change this count. The selected base
+prompt stays fixed while its relation list changes. The candidates use the same gold scope and the
+selection maximizes raw F1, with fewer relations breaking ties. The workflow uses a fixed model.
+
+On DEV, each targeted repair variant changes one stage and is compared with the same default
+combination on the same documents. If a sample contains gold facts and the filter returns zero
+edges, recall and F1 are zero and precision is undefined. See the [DEV profiles](docs/colab.md#dev-repair-options).
+
+Example command for one DEV option:
+
+```powershell
+& $py -m kgrepair workflow --stage evaluate --split dev --dev-mode single --profile default --combination 'C+S'
 ```
 
-Data downloads are pinned and checked against SHA-256 checksums. Extraction is resumable and
-may take a long time. TEST commands validate the existing freeze and extraction fingerprints.
-Keep the frozen settings unchanged when reproducing this experiment. A freeze mismatch needs
-investigation; regenerating the manifest does not establish that an altered run is equivalent.
+On DEV, complete the `provenance/labels.csv` sheet under the comparison job before running
+`--stage freeze`. On TEST, fill the sheets under `test/annotation/` and `test/provenance/` before
+running `--stage score`. Keep the annotation keys private. Run new settings in a new directory.
+TEST is reserved for frozen settings. The historical study already used the official TEST split,
+so use an unseen holdout for independent confirmation of new settings.
 
-Evaluation writes `auto_metrics.csv` (each seed), `auto_summary.csv`, `per_doc.csv`,
-`rejections.jsonl`, and `run_metadata.json` under `results/test/`. The existing local verification
-run is under `results/test_verified/`. Rejections include source IDs, stage, and reason;
-metadata identifies the provenance mode and parsing counts.
+## Results and reproducibility
 
-A new extraction or sample requires new manual labels; the table above is not guaranteed to be
-reproduced by rerunning the model. Sampling refuses to overwrite existing proposal annotation
-files. Preserve completed annotations rather than regenerating their sample.
+| Path relative to the run directory | Contents |
+|---|---|
+| `run_lock.json`, `settings.json`, `runtime/` | Source ID, pinned input data, model digests, prompts and run settings, and the observed runtime. |
+| `raw/dev.jsonl`, `raw/test.jsonl`, `judge/cache.jsonl` | Cached model predictions and semantic judgments for resuming and replaying. |
+| `test/results/auto_metrics.csv`, `auto_summary.csv`, `per_doc.csv` | Gold-based precision, recall and F1 and metrics relative to raw, including retention and removal of correct facts. |
+| `test/results/run_metadata.json`, `rejections.jsonl`, `parsing_summary.csv`, `parsing_by_doc.csv` | Provenance mode, rejection reasons and malformed/recovered response diagnostics. |
+| `test/results/proposal_manual_summary.csv`, `precision_retention.png` | Manual precision and retention with uncertainty intervals. |
+| `test/annotation/`, `test/provenance/`, `test/evidence_manifest.json` | Blinded fact labels, citation-support audit and evidence file hashes. |
+
+Archive the run directory with its dataset splits, profiles, freeze, raw and judge caches, labels
+and manifest. Replaying cached predictions and the original labels is how to recover the reported
+tables. Fresh model generations can vary across hardware and drivers and create a new annotation
+sample. Across Python versions, aggregate statistics can differ in the last floating-point digit.
+Extraction resumes from its raw cache. A TEST input mismatch stops evaluation.
+
+For the original quote-only study, point `--archive` at the unpacked `KG-construction-final`
+directory containing `config.yaml`, `docs/test_freeze.json`, `outputs/raw/test.jsonl` and
+`annotation/proposal_test/`. Use a separate output directory:
+
+```powershell
+& $py -m kgrepair workflow --stage replay --archive 'output_external_run/KG-construction/KG-construction-final' --run-dir outputs/historical-replay
+```
+
+The original package is required for this command. A Git checkout alone contains the code and
+historical settings. The original Git Bash commands (`bash run.sh data`, `extract-test`,
+`evaluate-test`, `proposal-sample`) remain available for the legacy directory layout.
 
 ## Annotation and scoring
 
