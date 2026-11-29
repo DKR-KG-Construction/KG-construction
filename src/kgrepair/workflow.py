@@ -579,6 +579,12 @@ def relation_specs(ids):
     return [catalog[rid] for rid in ids]
 
 
+def rank_train_relations(docs):
+    frequencies = Counter(label['r'] for doc in docs for label in doc['labels'])
+    ranked = sorted(frequencies, key=lambda rid: (-frequencies[rid], rid))
+    return ranked, frequencies
+
+
 def common_scope_raw(cfg, raw, docs, common_relations):
     schema = load_schema(cfg)
     records = load_raw(raw)
@@ -598,8 +604,7 @@ def common_scope_raw(cfg, raw, docs, common_relations):
 def select_train(run, mode, model_store, docs=None):
     if docs is None:
         docs = load_split(prepare_split(run, mode, 'train'))
-    frequencies = Counter(label['r'] for doc in docs for label in doc['labels'])
-    ranked = sorted(frequencies, key=lambda rid: (-frequencies[rid], rid))
+    ranked, frequencies = rank_train_relations(docs)
     train_settings = globals().get('NOTEBOOK_TRAIN', {'relation_counts': DEFAULT_RELATION_COUNTS,
                                                      'docs': DEFAULT_TRAIN_DOCS})
     sizes = [1] if mode == 'smoke' else train_settings['relation_counts']
@@ -644,6 +649,23 @@ def select_train(run, mode, model_store, docs=None):
     write_json(selection, winner)
     print_step(f"Selected top {winner['relations']} by common-scope TRAIN F1.")
     return comparisons
+
+
+def prepare_fixed_schema(run, size):
+    docs = load_split(prepare_split(run, 'full', 'train'))
+    ranked, frequencies = rank_train_relations(docs)
+    if size > len(ranked):
+        raise ValueError('The fixed schema size exceeds the number of relations in TRAIN.')
+    selection = run / 'train' / 'selection.json'
+    if selection.exists() and json.loads(selection.read_text(encoding='utf-8'))['relations'] != size:
+        raise ValueError('The saved TRAIN selection differs. Use a new run folder for a new experiment.')
+    relations = ranked[:size]
+    prepare_candidate(run, 'full', run / 'train' / f'top_{size}', docs, relation_specs(relations))
+    if not selection.exists():
+        write_json(selection, dict(relations=size, selection_rule='fixed_top_train_frequency',
+                                   coverage_train=sum(frequencies[r] for r in relations) / frequencies.total()))
+    prepare_dev_profiles(run, docs)
+    print_step(f'Prepared the fixed top-{size} TRAIN schema for DEV extraction.')
 
 
 def selected_config(run):

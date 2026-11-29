@@ -30,6 +30,8 @@ def add_arguments(parser):
                         help='Number of leading TRAIN documents per candidate (default: %(default)s).')
     parser.add_argument('--relation-counts', type=int, nargs='+', default=list(w.DEFAULT_RELATION_COUNTS),
                         help='Candidate sizes for setup (default: %(default)s). Supply one size for compare-prompts.')
+    parser.add_argument('--fixed-schema', action='store_true',
+                        help='At full setup, prepare the specified single schema size without TRAIN inference.')
     parser.add_argument('--dev-mode', choices=('compare', 'single'), default='compare')
     parser.add_argument('--profile', default='default', help='Profile to evaluate in DEV single mode.')
     parser.add_argument('--combination', default='C+S', help='C/S/P combination in DEV single mode.')
@@ -128,6 +130,9 @@ def compare_prompts(args, home, models, release):
 def run_workflow(args):
     if args.with_ollama and args.stage != 'smoke':
         raise ValueError('--with-ollama requires --stage smoke.')
+    if args.fixed_schema and (args.stage != 'setup' or args.mode != 'full' or len(args.relation_counts) != 1
+                              or not 1 <= args.relation_counts[0] <= 20):
+        raise ValueError('--fixed-schema requires full setup and one relation count from 1 to 20.')
     release = project_release()
     source_id, pins, data_release = release
     if args.stage == 'doctor':
@@ -141,6 +146,8 @@ def run_workflow(args):
         return
     if args.stage in {'setup', 'smoke'}:
         settings = build_run_settings(args, (args.prompt,))[args.prompt]
+        if args.fixed_schema:
+            settings['train']['fixed_schema'] = True
         w.save_run_settings(run, mode, settings, data_release, source_id, python_pins=pins)
     elif args.stage == 'replay':
         if args.archive is None:
@@ -169,6 +176,8 @@ def run_workflow(args):
         print('Evidence:', manifest)
 
     if args.stage == 'setup':
+        if args.fixed_schema:
+            w.prepare_fixed_schema(run, args.relation_counts[0])
         return
     if args.stage == 'data':
         for split in (args.split,) if args.split else ('train', 'dev', 'test'):

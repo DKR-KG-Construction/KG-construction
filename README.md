@@ -179,6 +179,21 @@ unique gold matches (`tp_unique`), recoveries and responses at the token limit. 
 run under `outputs/prompt-comparison-12/<prompt>/`. Pass the chosen prompt's directory via `--run-dir`
 when running `--stage extract --split dev`, for example `--run-dir outputs/prompt-comparison-12/context`.
 
+### Start a new run with a chosen prompt and schema size
+
+For a fresh default run, prepare an already chosen prompt and schema size with `--fixed-schema`.
+The setup ranks relations and computes type-pair statistics on TRAIN, then saves the selected
+schema and DEV profiles without making model requests. Start Ollama before the extraction command.
+
+```powershell
+& $py -m kgrepair workflow --stage setup --prompt context --relation-counts 12 --fixed-schema
+& $py -m kgrepair workflow --stage extract --split dev
+```
+
+Both commands use `outputs/workflow/full` by default. If that directory already belongs to another
+experiment, supply the same new `--run-dir` to both commands. The DEV responses are saved in
+`raw/dev.jsonl` under the run directory.
+
 ### Evaluate repair profiles on DEV
 
 On DEV, each targeted repair variant changes one stage and is compared with the same default
