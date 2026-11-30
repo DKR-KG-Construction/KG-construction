@@ -351,14 +351,14 @@ def save_run_settings(run, mode, settings, data_release, source_id, **release_in
     return lock
 
 
-def load_run_settings(run, mode, source_id):
+def load_run_settings(run, mode, source_id, *, compatible_sources=()):
     path = run / 'settings.json'
     lock_path = run / 'run_lock.json'
     if not path.is_file() or not lock_path.is_file():
         raise FileNotFoundError('Run setup for this run and mode first.')
     lock = json.loads(lock_path.read_text(encoding='utf-8'))
     if (lock['settings_sha256'] != sha256_file(path) or lock['mode'] != mode
-            or lock['source_id'] != source_id):
+            or lock['source_id'] not in (source_id, *compatible_sources)):
         raise ValueError('Run settings or source version changed. Use the original checkout or start a new run.')
     return json.loads(path.read_text(encoding='utf-8')), lock
 
@@ -944,10 +944,14 @@ def frozen_run_config(run):
     return cfg
 
 
-def extract_test_baseline(run, mode, model_store, stage='03'):
-    cfg = frozen_run_config(run)
+def extract_test_baseline(run, mode, model_store, stage='03', *, allow_early=False):
+    prefetch = allow_early and not (run / 'test_selection.json').exists()
+    cfg = selected_config(run) if prefetch else frozen_run_config(run)
     prepare_split(run, mode, 'test')
-    assert_test_frozen(cfg)
+    if prefetch:
+        print_step('Caching raw TEST responses using the selected TRAIN extractor. TEST evaluation requires freeze.')
+    else:
+        assert_test_frozen(cfg)
     raw = run / 'raw' / 'test.jsonl'
     docs = load_split(rpath(cfg, cfg['paths']['test']))
     records = load_raw(raw) if raw.exists() else {}
@@ -957,8 +961,10 @@ def extract_test_baseline(run, mode, model_store, stage='03'):
     if needs_extraction:
         if records and any(r['fingerprint'] != fingerprint(cfg, load_schema(cfg), 'test') for r in records.values()):
             raise ValueError(f'TEST cache {raw} belongs to a different experiment.')
-        start_models(mode, model_store, cfg['extractor']['model'], run=run, stage=stage)
-        run_extract(cfg, 'test', None, 0, raw, log=print_step, progress=Progress('TEST extraction'))
+        start_models(mode, model_store, cfg['extractor']['model'], run=run,
+                     stage='test_prefetch' if prefetch else stage)
+        run_extract(cfg, 'test', None, 0, raw, log=print_step, progress=Progress('TEST extraction'),
+                    allow_unfrozen_test=prefetch)
     validate_test_raw(cfg, load_raw(raw), load_schema(cfg), docs)
     if not needs_extraction:
         Progress('TEST extraction')(len(docs), len(docs), len(docs))

@@ -145,7 +145,7 @@ If a run was started with another source release, use that release to resume it 
 | `--stage extract --split dev` | 03 | Saves resumable raw baseline predictions under `raw/` and parsing diagnostics under `dev/`. |
 | `--stage evaluate --split dev` | 04 | Compares eight default combinations and eight targeted repair variants on the same raw cache. Writes `dev/compare/comparison.csv` and opens a shared citation-support review sheet. |
 | `--stage freeze` | 04 | After the DEV review, saves `test_selection.json` and hashes the selected config, schema, prompts, data and decision. |
-| `--stage extract --split test` | 03 with `SPLIT = 'test'` | Optional explicit TEST extraction after freeze. Saves `raw/test.jsonl`. |
+| `--stage extract --split test` | 03 with `SPLIT = 'test'` after freeze | Saves raw responses to `raw/test.jsonl`. The local CLI can cache them as soon as the TRAIN schema is selected. |
 | `--stage evaluate --split test` | 05 | Evaluates all eight combinations on nested TEST samples of 25, 50, 100 and 200 documents across five seeds. Reuses TEST raw outputs if present. Writes automatic metrics and the annotation sheets. |
 | `--stage evaluate --split test --cached-only` | 05 with `CACHED_ONLY = True` | Evaluates using the frozen raw cache and any required judge cache on CPU. |
 | `--stage score` | 05 final cell | Scores completed manual reviews on CPU and writes the manual evidence and plot. |
@@ -194,6 +194,20 @@ Both commands use `outputs/workflow/full` by default. If that directory already 
 experiment, supply the same new `--run-dir` to both commands. The DEV responses are saved in
 `raw/dev.jsonl` under the run directory.
 
+### Cache TEST responses while reviewing DEV
+
+Once the prompt and TRAIN schema are selected, the local CLI can generate the raw TEST cache while
+you review DEV. Use the same `--run-dir` as for DEV whenever the run has a custom directory.
+
+```powershell
+& $py -m kgrepair workflow --stage extract --split test
+```
+
+Keep the TEST cache out of the DEV decisions. TEST evaluation still requires `--stage freeze` and
+reuses the cache if the frozen extractor fingerprint matches. Repeat the extraction command to
+resume interrupted generation. The local CLI can resume runs from `9ad677c` and `d6c4399` with their
+existing locks and caches.
+
 ### Evaluate repair profiles on DEV
 
 On DEV, each targeted repair variant changes one stage and is compared with the same default
@@ -209,7 +223,7 @@ Example command for one DEV option:
 On DEV, complete the `provenance/labels.csv` sheet under the comparison job before running
 `--stage freeze`. On TEST, fill the sheets under `test/annotation/` and `test/provenance/` before
 running `--stage score`. Keep the annotation keys private. Run new settings in a new directory.
-TEST is reserved for frozen settings. The historical study already used the official TEST split,
+TEST evaluation uses frozen settings. The historical study already used the official TEST split,
 so use an unseen holdout for independent confirmation of new settings.
 
 ## Results and reproducibility

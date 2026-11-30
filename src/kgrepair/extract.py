@@ -166,9 +166,9 @@ def validate_test_raw(cfg, raw, schema, docs):
             raise ValueError(f'TEST raw record {doc_id} has a different split or extractor fingerprint')
 
 
-def run_extract(cfg, split, n, start, out_path, log=print, *, progress=None):
-    """Report completed, requested, and cached document counts when a callback is supplied."""
-    if split == "test":
+def run_extract(cfg, split, n, start, out_path, log=print, *, progress=None, allow_unfrozen_test=False):
+    """Generate raw responses and report completed, requested, and cached document counts."""
+    if split == "test" and not allow_unfrozen_test:
         from .freeze import assert_test_frozen
         assert_test_frozen(cfg)
     schema = load_schema(cfg)

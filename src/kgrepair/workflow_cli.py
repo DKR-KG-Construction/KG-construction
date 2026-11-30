@@ -12,6 +12,11 @@ from .config import load_config, rpath
 from .data import load_split
 
 PROJECT = Path(__file__).resolve().parents[2]
+# These releases use the same extractor fingerprints, dataset pins and evaluation rules.
+RESUMABLE_SOURCES = (
+    'b3a96aaf5899f3ec29286d3e841c5fe7a29d9e89f19806027ec73fce7025b5a2',  # 9ad677c fixed schema
+    'd9a1c7fd44c0b5045ea3d2cf34ad4f05e2805f051bf70d6012da88f3297d79db',  # d6c4399 prompt comparison
+)
 
 
 def add_arguments(parser):
@@ -161,7 +166,7 @@ def run_workflow(args):
         print('Evidence:', manifest)
         return
     else:
-        settings, _ = w.load_run_settings(run, mode, source_id)
+        settings, _ = w.load_run_settings(run, mode, source_id, compatible_sources=RESUMABLE_SOURCES)
 
     w.configure_workflow(settings, data_release, source_id, PROJECT)
     w.record_runtime(run, args.stage)
@@ -190,7 +195,8 @@ def run_workflow(args):
         if args.split == 'dev':
             w.extract_dev(run, mode, models)
         elif args.split == 'test':
-            w.extract_test_baseline(run, mode, models)
+            _, raw = w.extract_test_baseline(run, mode, models, allow_early=True)
+            print('TEST raw cache:', raw)
         else:
             raise ValueError('Choose --split dev or --split test. Use pilot or train for TRAIN extraction.')
     elif args.stage == 'evaluate':

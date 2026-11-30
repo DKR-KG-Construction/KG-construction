@@ -4,10 +4,13 @@ import csv
 import json
 import math
 import pathlib
+from unittest.mock import patch
 
 import pytest
 import yaml
 
+from kgrepair import workflow, workflow_cli
+from kgrepair.__main__ import main
 from kgrepair.annotate import (sample_annotation, sample_proposal_annotation, score_annotation,
                                score_proposal_annotation)
 from kgrepair.config import load_config
@@ -44,6 +47,45 @@ def test_context_prompt_changes_only_extractor_instructions():
     context['prompt_variant'] = 'baseline'
     context['prompts'][prompt_file] = extractor_prompt
     assert context == baseline
+
+
+def test_test_cache_generated_before_freeze_is_reused_after_freeze(tmp_path, monkeypatch):
+    run = tmp_path / 'smoke'
+
+    def cli(stage, *flags):
+        return main(['--config', str(ROOT / 'config.yaml'), 'workflow', '--mode', 'smoke',
+                     '--run-dir', str(tmp_path), '--stage', stage, *flags])
+
+    _, pins, data_release = workflow_cli.project_release()
+    with patch.dict(workflow.__dict__):
+        with monkeypatch.context() as previous:
+            previous.setattr(workflow_cli, 'project_release',
+                             lambda: (workflow_cli.RESUMABLE_SOURCES[0], pins, data_release))
+            cli('setup', '--prompt', 'context')
+            cli('train')
+        lock = (run / 'run_lock.json').read_bytes()
+        assert cli('extract', '--split', 'test') == 0
+        cache = run / 'raw/test.jsonl'
+        assert len(load_raw(cache)) == 10
+        before = cache.read_bytes()
+        assert (run / 'run_lock.json').read_bytes() == lock
+        assert not (run / 'test_selection.json').exists()
+        with pytest.raises(SystemExit) as denied:
+            cli('evaluate', '--split', 'test')
+        assert denied.value.code == 1
+        assert not (run / 'test/results/auto_metrics.csv').exists()
+
+        cli('extract', '--split', 'dev')
+        cli('evaluate', '--split', 'dev', '--dev-mode', 'single')
+        review = run / 'dev/single_default_C_S'
+        workflow.fill_smoke_labels(workflow.selected_config(run), review / 'annotation', review)
+        assert cli('freeze') == 0
+        assert (run / 'test_selection.json').exists()
+        with patch('kgrepair.workflow.run_extract') as generation:
+            assert cli('evaluate', '--split', 'test') == 0
+            generation.assert_not_called()
+        assert cache.read_bytes() == before
+        assert (run / 'test/results/auto_metrics.csv').is_file()
 
 
 def make_doc(i):
