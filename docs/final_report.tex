@@ -23,11 +23,11 @@ We make three empirical contributions:
 \item We audit malformed responses and measure how including recovered triples changes the reported precision--retention tradeoff.
 \end{itemize}
 
-\section{Related work}
-DocRED introduced a document-level relation extraction benchmark in which evidence can span sentences~\cite{docred}. Tan et al.\ revisited its annotations and constructed Re-DocRED to address missing positive relations~\cite{redocred}. This distinction affects our evaluation: a predicted edge can fail an exact reference match even when the text supports the claim. Our experiment uses the revised benchmark to study post-extraction repair. It evaluates a fixed local extractor and explicitly measures the loss imposed by each filter.
+\paragraph{Related work.}
+DocRED evaluates document-level relation extraction~\cite{docred}. Re-DocRED revises its annotations to address missing positive relations~\cite{redocred}. REBEL generates relation triples from text~\cite{rebel}, while GenIE constrains generation to a predefined knowledge-base schema~\cite{genie}. We apply schema checks after extraction, holding the generated triples fixed so we can count which reference-matched facts the checks discard. ALCE evaluates citation quality separately from answer correctness in question answering~\cite{alce}. Our audit makes a related distinction for triples: does the cited passage support these entities, this relation and its direction?
 
 \newpage
-\section{Method and experimental design}
+\section{Methodology and experimental design}
 \paragraph{Extraction.} Each input is one numbered English document. Qwen2.5 3B runs locally through Ollama with frozen weights and no task-specific fine-tuning. It returns typed entities and directed relation claims with a head, relation, tail, sentence index and supporting quote. The prompt excludes gold annotations. We retain the original response and assign every parsed triple a source identifier so that duplicate triples remain distinguishable after graph construction.
 
 \paragraph{Repair operators.} For each document we construct a directed graph and run the following operators in order when enabled.
@@ -104,83 +104,27 @@ Each square is a measured configuration. Lines connect adjacent frontier points.
 \end{center}
 
 \newpage
-\section{Evidence quality and generation failures}
+\subsection{Evidence quality and generation failures}
 \paragraph{Does the quotation support this particular relation?} Among all 375 distinct reviewed items, 328 displayed quotes occurred in the document under the normalization rule. Four claims judged correct by the primary review had invalid citations, while 259 had matching quotations and incorrect document-level claims. For example, the extractor assigned France as Nick Kamen's birthplace using a genuine quote about a song's chart history. Conversely, both reviewers supported the Berlin-Hohensch\"onhausen Memorial's membership in the Platform of European Memory and Conscience, although the extractor's replacement of a pronoun by the memorial's name broke the quote match.
 
 A seeded spot check of 20 C+S+P items separated the three questions directly. All 20 quotes existed. A separate AI reviewer judged three spans supportive, 16 unsupported and one uncertain. The archived human-verified full-document labels supported seven of the 20 claims. The spot check estimates citation quality on a small, filtered sample; independent human quote-support labels have yet to be collected.
 
-\begin{center}
-\refstepcounter{table}\small
-Table \thetable: Final response status in all 500 TEST records. A repeat is a parsed source whose directed triple identity has already appeared in the same document.\\[5pt]
-\begin{tabular}{lrrrr}
-\toprule Outcome & Documents & At token cap & Parsed sources & Repeats\\ \midrule
-Valid & 356 & 0 & 3,092 & 95\\
-Recovered prefix & 89 & 89 & 6,695 & 4,059\\
-Unrecoverable & 55 & 55 & 0 & 0\\
-Final request failure & 0 & 0 & 0 & 0\\ \bottomrule
-\end{tabular}
-\end{center}
-All 144 malformed responses (28.8\%) reached the token cap. The 89 recovered responses closed the entity array and left the triples array open. The parser retained complete triples, with trailing text after the last complete item in 84 cases. The other 55 malformed responses never closed the entity array and yielded no graph. The cache contains one final record per document, so it cannot establish the number of intermediate request failures or how many additional true facts a longer generation might have supplied.
+\paragraph{Generation reliability.} Of 500 final TEST responses, 356 parsed normally, 89 yielded recoverable prefixes and 55 produced no usable graph. All 144 malformed responses (28.8\%) reached the output cap. Among parsed sources, 60.6\% repeated an earlier triple in recovered responses, compared with 3.1\% in valid responses. In the primary sample, C+S achieved 16.2\% precision at 31.1\% retention on valid responses and 8.0\% at 23.1\% on recovered responses. These groups differ in document composition.
 
-Recovered responses contributed 68.4\% of all parsed sources. Of these, 60.6\% repeated a triple, compared with 3.1\% of sources from valid responses. A count of usable sources therefore overstates the diversity of recovered facts. This also matters for retention: repeated sources affect the raw-source denominator even if they collapse to the same graph edge.
+\section{Discussion}
+Schema checks improved the fraction of retained edges that matched the reference, but errors in entity typing could remove correct facts before their evidence was assessed. The quote rule introduced a second tradeoff. It could remove a supported claim whose quoted text was paraphrased while retaining an unsupported relation attached to a genuine sentence. Keeping the source identifiers and quotations visible gives downstream readers a way to inspect these errors, particularly when a graph makes claims about a person.
 
-\begin{center}
-\refstepcounter{table}\small
-Table \thetable: Sensitivity on the primary TEST sample. Each cell gives automatic precision / raw-source retention (\%). Excluding recovered outputs retains 26 unusable documents as empty graphs.\\[5pt]
-\begin{tabular}{lrrrr}
-\toprule & All (200) & Valid (138) & Recovered (36) & Excl.\ recovered (164)\\ \midrule
-Raw & 4.0 / 100 & 6.3 / 100 & 1.9 / 100 & 6.3 / 100\\
-C+S & 13.5 / 25.5 & 16.2 / 31.1 & 8.0 / 23.1 & 16.2 / 31.1\\
-C+S+P & 15.0 / 20.6 & 19.7 / 25.2 & 6.5 / 18.7 & 19.7 / 25.2\\ \bottomrule
-\end{tabular}
-\end{center}
-Empty graphs contribute no sources or predicted edges, which explains the identical precision and retention in the valid-only and exclusion columns. They still contribute to the recall denominator. Differences between cohorts are descriptive: document difficulty, length and repetition can all differ between valid and recovered responses.
+A semantic judge did not consistently resolve the problem. On three fresh DEV documents, the document judge tied C+S at 14.3\% automatic precision and 6.5\% retention. On a later four-document check, a consensus rule removed two provisionally unsupported edges and preserved the one clearly supported edge. C+S had already discarded the only reference match in that batch. Those small comparisons support keeping the judge disabled for the reported TEST configuration. Incomplete gold, exact mention matching and the limited human review sample constrain how far these findings generalize.
 
-\newpage
-\section{Judge selection, limitations and broader impact}
-\paragraph{Why the judge remains disabled.} On five exploratory DEV documents, C+S kept 13 edges, of which two matched gold (15.4\% automatic precision at 15.4\% raw-source retention). An early document judge accepted all 13. An exact-wording revision retained only two edges, neither a gold match (0\% precision at 5.6\% retention), and left three edges unresolved after technical errors. It rejected a school-in-Cuba relation directly implied by the text. Tightening the prompt changed which mistakes the judge made.
+\section{Conclusion}
+On the frozen TEST sample, C+S increased automatic precision from 4.0\% at full retention to 13.5\% at 25.5\% retention. Adding quote matching removed five more reference-matched edges and did not establish that the surviving citations supported their relations. The evidence points to two priorities for further work: reduce unusable and repetitive generations before filtering, and evaluate semantic citation checks against independent human judgments of the directed claim.
 
-On three fresh DEV documents, a separate document-support call tied C+S at 14.3\% automatic precision and 6.5\% retention. On a later four-document check, rejecting a claim only when both judges agreed removed two provisionally unsupported edges and retained the one clearly supported edge. Provisional precision rose from 20.0\% at 50.0\% retention to 33.3\% at 33.3\% retention. Both configurations had zero automatic precision on this batch: schema checking had already removed its sole reference match. Two extractions were unusable. These results show why a change in acceptance rate alone cannot select a judge.
-
-\paragraph{Limits of inference.} Exact entity matching can miss a valid alias, and incomplete gold can leave a correct edge uncredited. Stage-specific manual samples overlap and contain few supported raw claims. AI-assisted review can produce correlated errors; technical failures and uncertain verdicts need their own categories. The compute record does not support a project-wide cost or energy estimate. The test ablation gives a descriptive comparison on one dataset and extractor. Applying the rules to another domain would require a new relation schema and a new evaluation.
-
-\paragraph{Broader impact.} Keeping source IDs and sentences lets a reader inspect what a graph says about a person or organization. If a downstream system presents a relation without that context, a real quote can lend undeserved credibility to a false biographical claim. Over-filtering poses the complementary risk of making a graph appear complete while systematically omitting facts that the model struggles to type or cite. We did not evaluate downstream deployment or measure these societal effects.
-
-\paragraph{Conclusion.} The selected C+S pipeline improves precision over raw extraction at a substantial retention cost. Adding quote matching offers a different operating point, with lower recall. The measured limitations locate three distinct opportunities for improvement: preventing malformed generations, preserving legitimate facts during schema checking, and obtaining independent judgments of whether cited text supports a directed claim.
-
-\begin{thebibliography}{2}
+\clearpage
+\begin{thebibliography}{5}
 \bibitem{docred} Yuan Yao et al. \href{https://aclanthology.org/P19-1074/}{DocRED: A large-scale document-level relation extraction dataset}. ACL, 2019.
 \bibitem{redocred} Qingyu Tan, Lu Xu, Lidong Bing, Hwee Tou Ng, and Sharifah Mahani Aljunied. \href{https://aclanthology.org/2022.emnlp-main.580/}{Revisiting DocRED -- Addressing the false negative problem in relation extraction}. EMNLP, 2022.
+\bibitem{rebel} Pere-Llu\'is Huguet Cabot and Roberto Navigli. \href{https://aclanthology.org/2021.findings-emnlp.204/}{REBEL: Relation Extraction By End-to-end Language generation}. Findings of EMNLP, 2021.
+\bibitem{genie} Martin Josifoski, Nicola De Cao, Maxime Peyrard, Fabio Petroni, and Robert West. \href{https://aclanthology.org/2022.naacl-main.342/}{GenIE: Generative Information Extraction}. NAACL, 2022.
+\bibitem{alce} Tianyu Gao, Howard Yen, Jiatong Yu, and Danqi Chen. \href{https://aclanthology.org/2023.emnlp-main.398/}{Enabling Large Language Models to Generate Text with Citations}. EMNLP, 2023.
 \end{thebibliography}
-
-\newpage
-\appendix
-\section{Reproduction and evidence index}
-The companion archive contains the saved responses, scoring inputs and a checksum manifest. From its root, follow \file{evidence/reproduction_guide.md} to regenerate the manual summary, plots and sensitivity analyses without model calls. The frozen extractor fingerprint is \file{1323a05a080630db}. The exact comparison settings and source rows are available at:
-\begin{itemize}
-\item \file{config.yaml} and \file{docs/test_freeze.json}: model settings, schema, matching, sampling and frozen file checksums.
-\item \file{results/test/auto_metrics.csv} and \file{results/proposal_manual_summary.csv}: all eight automatic ablations and the separate reviewed estimates.
-\item \file{evidence/tables/response_quality.csv}, \file{automatic_recovery_sensitivity.csv} and \file{test_quote_support_spot_check.csv} (same directory): parser outcomes, subgroup estimates and citation audit. The reproduction guide indexes the frontier plots and item-level evidence.
-\end{itemize}
-
-\section*{NeurIPS Paper Checklist}
-\emph{Condensed project answers to the 2026 checklist topics. Unverified administrative items are identified for the authors.}
-\begin{description}
-\item[Claims.] The abstract distinguishes frozen TEST measurements from reviewed estimates.
-\item[Limitations.] Sections 5--6 discuss generation failures, incomplete gold and the scope of DEV evidence.
-\item[Theory assumptions and proofs.] N/A. The contribution is empirical. Section 3 defines the metrics.
-\item[Experimental reproducibility.] Yes for the saved measurements. The archive contains the inputs, code, settings and commands for offline reproduction.
-\item[Open access to data and code.] Re-DocRED is publicly available. Code and scoring inputs accompany the project package. Public hosting of that package is unverified.
-\item[Experimental setting.] Section 3 identifies the data splits, decoding settings and sampling design.
-\item[Statistical significance.] Section 4 reports document-bootstrap and Wilson intervals; the frontier uses point estimates.
-\item[Compute resources.] Partial. Hardware for the development comparison and inference settings are documented. Total runtime and energy are unavailable.
-\item[Code of ethics.] A formal compliance declaration requires author confirmation.
-\item[Broader impacts.] Section 6 describes auditability, false biographical claims and omissions.
-\item[Safeguards.] No new model weights are released. Retained source identifiers support inspection of generated claims.
-\item[Existing asset licenses.] The guide records Re-DocRED attribution and Wikipedia-text provenance.
-\item[New assets.] The archive documents scoring tables and reviews. A release license for all new artifacts is unverified.
-\item[Human participation.] Annotation instructions and label provenance are available. Consent and compensation are undocumented.
-\item[IRB approval.] Institutional approval or exemption is undocumented. Authors must confirm applicability.
-\item[LLM usage.] Qwen produced the extractions; Llama was evaluated as a development judge. The primary review began with AI assistance, and the separate citation spot check used an AI reviewer.
-\end{description}
 \end{document}
