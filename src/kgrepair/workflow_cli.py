@@ -15,6 +15,7 @@ from .extract import load_raw
 PROJECT = Path(__file__).resolve().parents[2]
 # These releases use the same extractor fingerprints, dataset pins and evaluation rules.
 RESUMABLE_SOURCES = (
+    'b821945a32909cbcc34a1a20a25d27e55dd52e9aadf7c179e5ed590b746bc482',  # 42074a3 raw TRAIN citation audit
     '530a83ad9166895498e67be0619eafa8e7ee9962ec06fe1d9224769772f8b289',  # a90b6b6 raw TEST extraction
     'b3a96aaf5899f3ec29286d3e841c5fe7a29d9e89f19806027ec73fce7025b5a2',  # 9ad677c fixed schema
     'd9a1c7fd44c0b5045ea3d2cf34ad4f05e2805f051bf70d6012da88f3297d79db',  # d6c4399 prompt comparison
@@ -23,22 +24,26 @@ RESUMABLE_SOURCES = (
 
 def add_arguments(parser):
     parser.add_argument('--stage', required=True, choices=(
-        'doctor', 'smoke', 'setup', 'data', 'pilot', 'train', 'compare-prompts', 'extract', 'evaluate',
+        'doctor', 'smoke', 'setup', 'data', 'pilot', 'train', 'compare-prompts', 'tune', 'extract', 'evaluate',
         'freeze', 'score', 'replay'))
     parser.add_argument('--mode', choices=('smoke', 'full'), default='full')
     parser.add_argument('--with-ollama', action='store_true',
                         help='With --stage smoke, also check live Ollama extraction on three fixture documents.')
-    parser.add_argument('--run-dir', type=Path, default=Path('outputs/workflow'),
-                        help='Directory for the run. The selected mode is appended to it.')
+    parser.add_argument('--run-dir', type=Path,
+                        help='Directory for the run. Defaults to outputs/workflow, or outputs/tuning for tune.')
     parser.add_argument('--split', choices=('train', 'dev', 'test'),
                         help='Choose the data split for data, extract or evaluate.')
     parser.add_argument('--prompt', choices=w.PROMPT_VARIANTS, default='baseline', help='Extractor prompt for setup.')
     parser.add_argument('--train-docs', type=int, default=w.DEFAULT_TRAIN_DOCS,
-                        help='Number of leading TRAIN documents per candidate (default: %(default)s).')
+                        help='Leading TRAIN documents per candidate, or documents per seed in tune (default: %(default)s).')
     parser.add_argument('--relation-counts', type=int, nargs='+', default=list(w.DEFAULT_RELATION_COUNTS),
                         help='Candidate sizes for setup (default: %(default)s). Supply one size for compare-prompts.')
     parser.add_argument('--fixed-schema', action='store_true',
                         help='At full setup, prepare the specified single schema size without TRAIN inference.')
+    parser.add_argument('--tune-phase', choices=('all', 'schemas', 'prompts'), default='all',
+                        help='TRAIN tuning phase to run with --stage tune.')
+    parser.add_argument('--schema-size', type=int,
+                        help='Schema size for the prompt phase of tune. Defaults to the automatic schema selection.')
     parser.add_argument('--dev-mode', choices=('compare', 'single'), default='compare')
     parser.add_argument('--profile', default='default', help='Profile to evaluate in DEV single mode.')
     parser.add_argument('--combination', default='C+S', help='C/S/P combination in DEV single mode.')
@@ -163,6 +168,8 @@ def compare_prompts(args, home, models, release):
 def run_workflow(args):
     if args.with_ollama and args.stage != 'smoke':
         raise ValueError('--with-ollama requires --stage smoke.')
+    if args.stage != 'tune' and (args.schema_size is not None or args.tune_phase != 'all'):
+        raise ValueError('--schema-size and --tune-phase apply to --stage tune.')
     if args.fixed_schema and (args.stage != 'setup' or args.mode != 'full' or len(args.relation_counts) != 1
                               or not 1 <= args.relation_counts[0] <= 20):
         raise ValueError('--fixed-schema requires full setup and one relation count from 1 to 20.')
@@ -172,8 +179,12 @@ def run_workflow(args):
         doctor(pins)
         return
     mode = 'smoke' if args.stage == 'smoke' else args.mode
-    home = args.run_dir.resolve()
+    home = (args.run_dir or Path('outputs/tuning' if args.stage == 'tune' else 'outputs/workflow')).resolve()
     run, models = home / mode, home.parent / 'ollama_models'
+    if args.stage == 'tune':
+        from .tuning import tune
+        tune(args, PROJECT, home, models, release, build_run_settings(args, w.PROMPT_VARIANTS))
+        return
     if args.stage == 'compare-prompts':
         compare_prompts(args, home, models, release)
         return

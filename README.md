@@ -142,6 +142,7 @@ If a run was started with another source release, use that release to resume it 
 | `--stage pilot` | 01 | Checks extraction on up to ten TRAIN documents and writes the pilot cache, raw baseline metrics and parsing diagnostics under `pilot/`. |
 | `--stage train` | 02 | Compares 10, 12, 14, 16, 18 and 20 relation types. Saves `train/schema_comparison.csv`, the selected schema and the C/S/P profiles. |
 | `--stage compare-prompts --relation-counts 12` | See [Colab prompt runs](docs/colab.md#compare-extractor-prompts-on-train) | Compares four raw extractors at one schema size on TRAIN and samples their citations for review. |
+| `--stage tune` | Repository CLI | Compares schema sizes and six prompts on five paired TRAIN blocks and prepares two blinded raw citation audits. |
 | `--stage extract --split dev` | 03 | Saves resumable raw baseline predictions under `raw/` and parsing diagnostics under `dev/`. |
 | `--stage evaluate --split dev` | 04 | Compares eight default combinations and eight targeted repair variants on the same raw cache. Writes `dev/compare/comparison.csv` and opens a shared citation-support review sheet. |
 | `--stage freeze` | 04 | After the DEV review, saves `test_selection.json` and hashes the selected config, schema, prompts, data and decision. |
@@ -186,6 +187,52 @@ The shared files are saved under `outputs/prompt-comparison-12/full/`.
 
 Each prompt has its own run under `outputs/prompt-comparison-12/<prompt>/`. Use the selected prompt's
 directory for later DEV extraction. Treat the TRAIN metrics and the small citation audit as pilot results.
+
+### Tune schema size and prompts on five TRAIN blocks
+
+Set `PYTHONPATH=src` and use the repository environment. The smoke run uses the mock backend.
+Start the pinned Ollama server before the full run.
+
+```powershell
+python -m kgrepair workflow --stage tune --mode smoke --run-dir outputs/tuning
+python -m kgrepair workflow --stage tune --run-dir outputs/tuning
+```
+
+In full mode, the command draws 25 TRAIN documents for each of seeds 0 through 4 without
+overlap. It saves the document IDs in `full/tuning_plan.json` and uses the same documents
+for every candidate in both phases. The original 25 pilot documents and the demonstration
+sources are excluded from these blocks. The relation ranking uses the full pinned TRAIN split.
+
+1. Compare 10, 12, 16, 20 and 30 relation types with the `baseline` prompt. The schema contains
+   the top-ranked types by TRAIN frequency. The default prompt phase uses the size with the
+   highest pooled raw F1 in the proposal's 10–20 range, breaking ties in favour of fewer types.
+   The report also records the highest-scoring size across all five candidates.
+2. Compare `baseline`, `compact`, `context`, `evidence`, `evidence_fewshot` and `evidence_grouped`
+   at the chosen schema size. The few-shot prompt uses handwritten demonstration answers based
+   on three TRAIN excerpts. The grouped prompt divides the active ranked relation list into two
+   disjoint groups, sends the same document once per group, and combines the responses.
+
+The full run starts with 625 document requests for schemas. The prompt phase reuses the
+baseline for the chosen size and makes another 750 requests with an empty cache. To stop
+after schemas and inspect the results, add `--tune-phase schemas`. To continue with the
+automatic choice, use `--tune-phase prompts`. To try an explicit size, including 30, add
+`--schema-size 30` to that prompt command. Each size has its own prompt report.
+
+Under `outputs/tuning/full/`, the `schemas/` and `prompts/top_<size>/` report directories each
+contain `by_seed.csv` with the five block results and `summary.csv` with pooled automatic metrics,
+mean and standard deviation across blocks, parse outcomes and quote presence. Gold denominators
+are shared across candidates. Types outside the active schema cannot contribute true positives.
+
+Each phase writes `citation_labels.csv` after all of its candidates finish. It contains up to 15
+random raw claims per candidate across the five blocks. Fill `fact_correct` and
+`quote_supports_relation` with `yes`, `no` or `uncertain`. Keep `citation_key.json` private.
+Repeat the same command to score the completed audit into `citation_summary.csv` or resume
+unfinished extraction. Once extraction is cached, scoring runs on CPU.
+
+The prompt report includes a `selection.json` with the best prompt by pooled raw F1 and a
+candidate path relative to `outputs/tuning/full/`. Use that path, or another candidate of
+the same size chosen after the audit, with `workflow --stage extract --split dev --run-dir`.
+The candidates contain their own pinned workflow settings and DEV profiles.
 
 ### Start a new run with a chosen prompt and schema size
 

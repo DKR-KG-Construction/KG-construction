@@ -133,7 +133,16 @@ def provenance_rule(triple, sent_norms, doc_norm, pcfg, head_names=None, tail_na
         return False, "empty_quote", None
     if len(norm_alnum(q)) < pcfg.get("min_quote_chars", 8):
         return False, "quote_too_short", None
-    where, claimed = find_quote(q, sent_norms, doc_norm, triple.get("sent_id"))
+    if "evidence_ids" in triple:
+        ids = triple["evidence_ids"]
+        parts = q.splitlines()
+        exists = bool(ids) and len(ids) == len(parts) and all(
+            0 <= i < len(sent_norms) and norm_alnum(part) == sent_norms[i] for i, part in zip(ids, parts)
+        )
+        where = ids[0] if exists else None
+        claimed = exists and where == triple.get("sent_id")
+    else:
+        where, claimed = find_quote(q, sent_norms, doc_norm, triple.get("sent_id"))
     if where is None:
         return False, "quote_not_found", None
     if pcfg.get("require_claimed_sentence", False) and not claimed:

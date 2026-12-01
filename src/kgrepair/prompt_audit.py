@@ -44,7 +44,7 @@ def raw_claims(cfg, records, docs):
     return claims, quotes_found
 
 
-def review_citations(report, claims, n_docs):
+def review_citations(report, claims, n_docs, *, variant_field='prompt'):
     sample, by_prompt = {}, {}
     rng = random.Random(123)
     for prompt, population in claims.items():
@@ -85,7 +85,7 @@ def review_citations(report, claims, n_docs):
         both = reviewed.count(('yes', 'yes'))
         n = len(reviewed)
         predictions = len(claims[prompt])
-        summary.append(dict(prompt=prompt, raw_predictions=predictions, audited=n, facts_correct=correct,
+        summary.append(dict(**{variant_field: prompt}, raw_predictions=predictions, audited=n, facts_correct=correct,
                             quotes_supporting=supported, correct_and_supported=both,
                             uncertain=sum('uncertain' in pair for pair in reviewed),
                             quote_support_among_correct=both / correct if correct else None,

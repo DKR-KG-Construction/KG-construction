@@ -56,6 +56,15 @@ EXTRA_RELATIONS = {
     'P710': ('participant', 'event head involved participant tail'),
     'P571': ('inception', 'head was established or began on date tail'),
     'P30': ('continent', 'head is located on continent tail'),
+    'P3373': ('sibling', 'person head and person tail share at least one parent'),
+    'P40': ('child', 'person head is a parent of person tail'),
+    'P1441': ('present in work', 'character, fictionalized person, or place head appears in the narrative of work tail'),
+    'P26': ('spouse', 'person head is or was married to person tail'),
+    'P607': ('conflict', 'person, group, or country head participated in military conflict tail'),
+    'P155': ('follows', 'head comes immediately after tail in the same series'),
+    'P156': ('followed by', 'tail comes immediately after head in the same series'),
+    'P69': ('educated at', 'person head attended educational institution tail'),
+    'P50': ('author', 'written work head was authored by person or organization tail'),
 }
 DEV_PROFILES = {
     'default': {'config': 'all', 'overrides': {}},
@@ -587,20 +596,24 @@ def rank_train_relations(docs):
     return ranked, frequencies
 
 
-def common_scope_raw(cfg, raw, docs, common_relations):
-    schema = load_schema(cfg)
-    records = load_raw(raw)
-    counts = []
+def raw_counts_by_doc(cfg, schema, records, docs, common_relations, *, restrict_matches=False):
+    counts = {}
     for doc_id, record in sorted(records.items()):
         doc = docs[doc_id]
         graph = DocRun(doc, record['parsed'], schema, cfg)
         entity_map = map_entities(doc, graph.entities, cfg['matching'])
         gold = gold_triples(doc, common_relations)
-        count = eval_doc(graph, graph.run(0, 0, 0), entity_map, gold, raw_correct(graph, entity_map, gold))
+        matchable = {t for t in gold if t[1] in schema['relations']} if restrict_matches else gold
+        count = eval_doc(graph, graph.run(0, 0, 0), entity_map, matchable, raw_correct(graph, entity_map, matchable))
+        count['gold'] = len(gold)
         count['parse_fail'] = int(record['parsed'] is None)
         count['parse_recovered'] = int(record.get('parse_error') == 'partial_json_recovered')
-        counts.append(count)
-    return aggregate(counts)
+        counts[doc_id] = count
+    return counts
+
+
+def common_scope_raw(cfg, raw, docs, common_relations):
+    return aggregate(raw_counts_by_doc(cfg, load_schema(cfg), load_raw(raw), docs, common_relations).values())
 
 
 def select_train(run, mode, model_store, docs=None):

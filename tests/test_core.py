@@ -163,6 +163,48 @@ def test_evidence_ids_copy_source_and_keep_invalid_claims_in_raw():
     assert repeated['evidence_ids'] == [0]
     legacy, _, _ = parse_extraction(raw)
     assert legacy['triples'][0]['quote'] == 'invented text'
+    norm = [norm_alnum(s) for s in source]
+    assert provenance_rule(valid, norm, ''.join(norm), {'require_claimed_sentence': True}) == (True, None, 1)
+
+
+def test_tuning_uses_shared_disjoint_samples_and_scores_blinded_reviews(tmp_path):
+    args = ['workflow', '--stage', 'tune', '--mode', 'smoke', '--run-dir', str(tmp_path)]
+    with patch.dict(workflow.__dict__):
+        assert main(args) == 0
+        root = tmp_path / 'smoke'
+        plan = json.loads((root / 'tuning_plan.json').read_text(encoding='utf-8'))
+        blocks = plan['docs_by_seed']
+        assert list(blocks) == ['0', '1', '2', '3', '4']
+        assert all(len(ids) == 2 for ids in blocks.values())
+        assert len({i for ids in blocks.values() for i in ids}) == 10
+        size = json.loads((root / 'schemas/selection.json').read_text(encoding='utf-8'))['selected_schema_size']
+        schema_report = root / 'schemas'
+        prompt_report = root / 'prompts' / f'top_{size}'
+        grouped = root / 'candidates' / f'top_{size}' / 'evidence_grouped' / 'smoke/train' / f'top_{size}'
+        groups = json.loads((grouped / 'relation_groups.json').read_text(encoding='utf-8'))
+        assert len(groups) == 2
+        assert len(set(groups[0]) | set(groups[1])) == size == sum(map(len, groups))
+        raw = load_raw(grouped / 'tuning_raw.jsonl')
+        assert set(raw) == {i for ids in blocks.values() for i in ids}
+        assert all(len(row['groups']) == 2 for row in raw.values())
+
+        for report, n_rows in ((schema_report, 10), (prompt_report, 30)):
+            with (report / 'by_seed.csv').open(encoding='utf-8-sig', newline='') as stream:
+                scores = list(csv.DictReader(stream))
+            assert len(scores) == n_rows
+            assert all(row['n_docs'] == '2' for row in scores)
+            sheet = report / 'citation_labels.csv'
+            with sheet.open(encoding='utf-8-sig', newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            assert rows and 'prompt' not in rows[0] and 'relations' not in rows[0]
+            for row in rows:
+                row.update(fact_correct='yes', quote_supports_relation='no')
+            workflow.write_csv(sheet, rows)
+
+        with patch.object(MockBackend, 'generate', side_effect=AssertionError('The cache should be complete')):
+            assert main(args) == 0
+        assert (schema_report / 'citation_summary.csv').is_file()
+        assert (prompt_report / 'citation_summary.csv').is_file()
 
 
 def make_doc(i):
@@ -202,6 +244,31 @@ def cfg(tmp_path):
     save_schema(build_schema(c, load_split(c["paths"]["train"])), c["paths"]["schema"])
     freeze_test_configuration(c)
     return c
+
+
+def test_grouped_extractor_retries_only_the_failed_request(cfg, tmp_path):
+    cfg['extractor'].update(evidence_ids=True, relation_groups=2, retries=0)
+    calls = []
+
+    class FlakyBackend(MockBackend):
+        def generate(self, system, user, schema=None, meta=None):
+            calls.append(tuple(meta['schema']['relations']))
+            if len(calls) == 2:
+                raise RuntimeError('transient failure')
+            return super().generate(system, user, schema, meta)
+
+    raw = tmp_path / 'grouped.jsonl'
+    with patch('kgrepair.extract.make_backend', FlakyBackend), patch('kgrepair.extract.time.sleep'):
+        run_extract(cfg, 'train', 1, 0, raw)
+        first = load_raw(raw)[0]
+        assert first['error'] and first['parse_error'] == 'partial_json_recovered'
+        run_extract(cfg, 'train', 1, 0, raw)
+    final = load_raw(raw)[0]
+    assert final['error'] is None
+    assert calls == [calls[0], calls[1], calls[1]]
+    assert final['groups'][0] == first['groups'][0]
+    assert all(t['relation'] in {rid for group in final['groups'] for rid in group['relations']}
+               for t in final['parsed']['triples'])
 
 
 # ---- text utilities -------------------------------------------------------------------------
