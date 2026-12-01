@@ -141,7 +141,7 @@ If a run was started with another source release, use that release to resume it 
 | `--stage data --split train` | 01–05 download on demand | Optional prefetch of a pinned Re-DocRED split into `data/`. Omit `--split` to prefetch all splits. |
 | `--stage pilot` | 01 | Checks extraction on up to ten TRAIN documents and writes the pilot cache, raw baseline metrics and parsing diagnostics under `pilot/`. |
 | `--stage train` | 02 | Compares 10, 12, 14, 16, 18 and 20 relation types. Saves `train/schema_comparison.csv`, the selected schema and the C/S/P profiles. |
-| `--stage compare-prompts --relation-counts 12` | See [Colab prompt runs](docs/colab.md#compare-extractor-prompts-on-train) | Compares all three prompts at one schema size. Saves a combined `prompt_comparison.csv`. |
+| `--stage compare-prompts --relation-counts 12` | See [Colab prompt runs](docs/colab.md#compare-extractor-prompts-on-train) | Compares four raw extractors at one schema size on TRAIN and samples their citations for review. |
 | `--stage extract --split dev` | 03 | Saves resumable raw baseline predictions under `raw/` and parsing diagnostics under `dev/`. |
 | `--stage evaluate --split dev` | 04 | Compares eight default combinations and eight targeted repair variants on the same raw cache. Writes `dev/compare/comparison.csv` and opens a shared citation-support review sheet. |
 | `--stage freeze` | 04 | After the DEV review, saves `test_selection.json` and hashes the selected config, schema, prompts, data and decision. |
@@ -162,22 +162,30 @@ selection maximizes raw F1, with fewer relations breaking ties. The workflow use
 `baseline` uses the original instructions. `compact` asks the model to shorten the response and omit
 ambiguous claims. `context` asks the model to resolve a pronoun or shortened name using an adjacent
 sentence and quote the single sentence that expresses the relation.
+`evidence` starts with statements that support a relation and returns one or two sentence IDs per
+triple. Python copies the corresponding sentences from the dataset.
 
-With Ollama running, compare all three prompts at 12 relation types on the same first 25 TRAIN
+With Ollama running, compare all four prompts at 12 relation types on the same first 25 TRAIN
 documents with one command.
 
 ```powershell
 & $py -m kgrepair workflow --stage compare-prompts --relation-counts 12 --run-dir outputs/prompt-comparison-12
 ```
 
-This makes 75 extraction requests on a fresh run. Supply one relation count and optionally
-`--train-docs` to change the number of documents per prompt. Repeat the same command in the same
-directory to resume from the saved responses.
+This makes 100 extraction requests on a fresh run. Use the directory from a compatible earlier
+three-prompt comparison with the same relation count and `--train-docs` to reuse its cache and
+generate just the new variant. Use a new directory to change the number of documents or relations.
 
-The combined `outputs/prompt-comparison-12/full/prompt_comparison.csv` reports precision, recall, F1,
-unique gold matches (`tp_unique`), recoveries and responses at the token limit. Each prompt has its own
-run under `outputs/prompt-comparison-12/<prompt>/`. Pass the chosen prompt's directory via `--run-dir`
-when running `--stage extract --split dev`, for example `--run-dir outputs/prompt-comparison-12/context`.
+The shared files are saved under `outputs/prompt-comparison-12/full/`.
+
+| File | Contents |
+|---|---|
+| `prompt_comparison.csv` | Raw prediction counts, precision, recall, F1, unique gold matches (`tp_unique`), quote presence, recoveries and responses at the token limit. |
+| `citation_labels.csv` | Blinded sample of up to 15 raw claims per prompt. Mark `fact_correct` from the document and `quote_supports_relation` from the displayed evidence, using `yes`, `no` or `uncertain`. Identical sampled claims with identical evidence share a label. Keep `citation_key.json` private. |
+| `citation_summary.csv` | Counts of correct facts and supporting quotes per prompt, plus an estimate of correct and supported raw triples per document. Repeat the command with completed labels to score the audit from the cache on CPU. |
+
+Each prompt has its own run under `outputs/prompt-comparison-12/<prompt>/`. Use the selected prompt's
+directory for later DEV extraction. Treat the TRAIN metrics and the small citation audit as pilot results.
 
 ### Start a new run with a chosen prompt and schema size
 
@@ -205,7 +213,7 @@ you review DEV. Use the same `--run-dir` as for DEV whenever the run has a custo
 
 Keep the TEST cache out of the DEV decisions. TEST evaluation still requires `--stage freeze` and
 reuses the cache if the frozen extractor fingerprint matches. Repeat the extraction command to
-resume interrupted generation. The local CLI can resume runs from `9ad677c` and `d6c4399` with their
+resume interrupted generation. The local CLI can resume runs from `a90b6b6`, `9ad677c` and `d6c4399` with their
 existing locks and caches.
 
 ### Evaluate repair profiles on DEV

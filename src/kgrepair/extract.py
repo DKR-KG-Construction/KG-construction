@@ -6,7 +6,7 @@ import re
 import time
 
 from .config import rpath
-from .data import doc_to_prompt_text, load_split
+from .data import doc_to_prompt_text, load_split, sentences
 from .llm import make_backend
 from .schema import entity_types_prompt_block, load_schema, relations_prompt_block
 
@@ -25,15 +25,18 @@ def output_schema(cfg, schema):
     rel = {"type": "string"}
     if ecfg.get("constrain_relation_enum", False):
         rel["enum"] = sorted(schema["relations"])
+    triple = {"head": {"type": "string"}, "relation": rel, "tail": {"type": "string"}}
+    if ecfg.get("evidence_ids"):
+        triple["evidence_ids"] = {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 2}
+    else:
+        triple.update(sent_id={"type": "integer"}, quote={"type": "string"})
     return {"type": "object", "required": ["entities", "triples"], "properties": {
         "entities": {"type": "array", "items": {"type": "object",
                      "required": ["id", "name", "type", "mentions"],
                      "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": etype,
                                     "mentions": {"type": "array", "items": {"type": "string"}}}}},
         "triples": {"type": "array", "items": {"type": "object",
-                    "required": ["head", "relation", "tail", "sent_id", "quote"],
-                    "properties": {"head": {"type": "string"}, "relation": rel, "tail": {"type": "string"},
-                                   "sent_id": {"type": "integer"}, "quote": {"type": "string"}}}}}}
+                    "required": list(triple), "properties": triple}}}}
 
 
 def fingerprint(cfg, schema, split=None):
@@ -90,7 +93,7 @@ def _recover_truncated_extraction(text):
     return {"entities": entities, "triples": triples}
 
 
-def parse_extraction(text):
+def parse_extraction(text, *, source_sentences=None):
     """Return (parsed|None, error|None, n_malformed). Malformed triples/entities are dropped and
     counted (reported by `pilot-report`); they are not part of the raw graph."""
     t = _FENCE.sub("", (text or "").strip())
@@ -129,8 +132,19 @@ def parse_extraction(text):
             continue
         sid = t_.get("sent_id")
         sid = sid if isinstance(sid, int) and not isinstance(sid, bool) else None
-        trips.append({"head": str(t_["head"]), "relation": str(t_["relation"]).strip(),
-                      "tail": str(t_["tail"]), "sent_id": sid, "quote": str(t_.get("quote", ""))})
+        triple = {"head": str(t_["head"]), "relation": str(t_["relation"]).strip(),
+                  "tail": str(t_["tail"]), "sent_id": sid, "quote": str(t_.get("quote", ""))}
+        if source_sentences is not None:
+            ids = t_.get("evidence_ids")
+            if (isinstance(ids, list) and 1 <= len(ids) <= 2
+                    and all(type(i) is int and 0 <= i < len(source_sentences)
+                            and source_sentences[i].strip() for i in ids)):
+                ids = list(dict.fromkeys(ids))
+                triple.update(evidence_ids=ids, sent_id=ids[0], quote="\n".join(source_sentences[i] for i in ids))
+            else:
+                # Missing evidence does not remove a factual prediction from raw evaluation.
+                triple.update(evidence_ids=[], sent_id=None, quote="")
+        trips.append(triple)
     return {"entities": ents, "triples": trips}, "partial_json_recovered" if partial else None, bad
 
 
@@ -148,7 +162,7 @@ def load_raw(path):
             if not line.strip():
                 continue
             r = json.loads(line)
-            parsed, err, bad = parse_extraction(r.get("raw"))
+            parsed, err, bad = parse_extraction(r.get("raw"), source_sentences=r.get("source_sentences"))
             if parsed is not None:
                 attach_ids(r["doc_id"], parsed)
             r["parsed"], r["parse_error"], r["malformed"] = parsed, err or r.get("error"), bad
@@ -206,6 +220,8 @@ def run_extract(cfg, split, n, start, out_path, log=print, *, progress=None, all
             doc = docs[i]
             rec = {"doc_id": i, "title": doc["title"], "split": split, "fingerprint": fp,
                    "model": cfg["extractor"]["model"]}
+            if cfg['extractor'].get('evidence_ids'):
+                rec['source_sentences'] = sentences(doc)
             last = None
             for attempt in range(cfg["extractor"].get("retries", 2) + 1):
                 try:

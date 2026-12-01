@@ -47,7 +47,7 @@ MODEL_DIGESTS = {
 }
 DEFAULT_RELATION_COUNTS = tuple(range(10, 21, 2))
 DEFAULT_TRAIN_DOCS = 25
-PROMPT_VARIANTS = ('baseline', 'compact', 'context')
+PROMPT_VARIANTS = ('baseline', 'compact', 'context', 'evidence')
 EXTRA_RELATIONS = {
     'P527': ('has part', 'head includes tail as a part'),
     'P361': ('part of', 'head is a part of tail'),
@@ -332,6 +332,8 @@ def build_settings(base, extractor_prompt, judge_prompt, prompt_variant, relatio
                              'When a sentence expresses a relation, use the immediately preceding or following sentence '
                              'to resolve an unambiguous pronoun or shortened name. Cite the sentence that expresses '
                              'the relation and copy the quote exactly from that sentence.\n')
+    elif prompt_variant == 'evidence':
+        base['extractor']['evidence_ids'] = True
     return dict(base_config=base, prompts={base['extractor']['prompt_file']: extractor_prompt,
                                            base['judge']['prompt_file']: judge_prompt},
                 prompt_variant=prompt_variant, train=dict(relation_counts=relation_counts, docs=train_docs),
@@ -615,12 +617,16 @@ def select_train(run, mode, model_store, docs=None):
     comparisons = []
     cached_by_size = {}
     progress = Progress('TRAIN schema comparison', 'document runs')
+    models_ready = False
     for index, size in enumerate(sizes):
         directory = run / 'train' / f'top_{size}'
         cfg = prepare_candidate(run, mode, directory, docs, specs[:size])
-        if index == 0:
-            start_models(mode, model_store, cfg['extractor']['model'], run=run, stage='02')
         raw = directory / 'train.jsonl'
+        if not models_ready:
+            cached = load_raw(raw) if raw.is_file() else {}
+            if any(i not in cached or cached[i].get('error') or cached[i].get('raw') is None for i in range(n_docs)):
+                start_models(mode, model_store, cfg['extractor']['model'], run=run, stage='02')
+                models_ready = True
         started = time.monotonic()
 
         def update(done, total, cached):

@@ -85,10 +85,14 @@ class MockBackend:
 
     def generate(self, system, user, schema=None, meta=None):
         kind = meta["kind"]
-        text = self._extract(meta) if kind == "extract" else self._judge(meta)
+        if kind == "extract":
+            fields = (schema or {}).get("properties", {}).get("triples", {}).get("items", {}).get("properties", {})
+            text = self._extract(meta, evidence_ids="evidence_ids" in fields)
+        else:
+            text = self._judge(meta)
         return {"text": text, "usage": {"prompt_tokens": 0, "completion_tokens": 0}, "latency": 0.0}
 
-    def _extract(self, meta):
+    def _extract(self, meta, *, evidence_ids=False):
         from .data import gold_entity_names, gold_entity_type, gold_triples, sentences
         doc, schema = meta["doc"], meta["schema"]
         rng = random.Random(doc["doc_id"] * 7919 + 1)
@@ -132,6 +136,10 @@ class MockBackend:
             sid = rng.randrange(len(sents))
             triples.append({"head": ensure(a), "relation": rng.choice(rels + ["P9999"]), "tail": ensure(b),
                             "sent_id": sid, "quote": " ".join(sents[sid].split()[:30])})
+        if evidence_ids:
+            for triple in triples:
+                triple["evidence_ids"] = [triple.pop("sent_id")]
+                del triple["quote"]
         return json.dumps({"entities": ents, "triples": triples})
 
     def _judge(self, meta):

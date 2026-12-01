@@ -10,10 +10,12 @@ from pathlib import Path
 from . import workflow as w
 from .config import load_config, rpath
 from .data import load_split
+from .extract import load_raw
 
 PROJECT = Path(__file__).resolve().parents[2]
 # These releases use the same extractor fingerprints, dataset pins and evaluation rules.
 RESUMABLE_SOURCES = (
+    '530a83ad9166895498e67be0619eafa8e7ee9962ec06fe1d9224769772f8b289',  # a90b6b6 raw TEST extraction
     'b3a96aaf5899f3ec29286d3e841c5fe7a29d9e89f19806027ec73fce7025b5a2',  # 9ad677c fixed schema
     'd9a1c7fd44c0b5045ea3d2cf34ad4f05e2805f051bf70d6012da88f3297d79db',  # d6c4399 prompt comparison
 )
@@ -83,8 +85,13 @@ def build_run_settings(args, variants):
     base = load_config(args.config)
     extractor = rpath(base, base['extractor']['prompt_file']).read_text(encoding='utf-8')
     judge = rpath(base, base['judge']['prompt_file']).read_text(encoding='utf-8')
-    return {variant: w.build_settings(base, extractor, judge, variant, args.relation_counts, args.train_docs,
-                                      w.DEV_PROFILES) for variant in variants}
+    settings = {}
+    for variant in variants:
+        prompt = ((PROJECT / 'prompts/extract_evidence.txt').read_text(encoding='utf-8')
+                  if variant == 'evidence' else extractor)
+        settings[variant] = w.build_settings(base, prompt, judge, variant, args.relation_counts, args.train_docs,
+                                             w.DEV_PROFILES)
+    return settings
 
 
 def train_run(run, mode, models, docs=None):
@@ -96,6 +103,8 @@ def train_run(run, mode, models, docs=None):
 
 
 def compare_prompts(args, home, models, release):
+    from .prompt_audit import raw_claims, review_citations
+
     if args.mode != 'full':
         raise ValueError('Use full mode to compare extractor prompts on Re-DocRED.')
     if len(args.relation_counts) != 1 or not 1 <= args.relation_counts[0] <= 20:
@@ -104,12 +113,19 @@ def compare_prompts(args, home, models, release):
     settings_by_prompt = build_run_settings(args, w.PROMPT_VARIANTS)
     runs = {prompt: home / prompt / 'full' for prompt in settings_by_prompt}
     for prompt, settings in settings_by_prompt.items():
-        w.save_run_settings(runs[prompt], 'full', settings, data_release, source_id, python_pins=pins)
+        run = runs[prompt]
+        if (run / 'run_lock.json').is_file():
+            saved, _ = w.load_run_settings(run, 'full', source_id, compatible_sources=RESUMABLE_SOURCES)
+            if saved != settings:
+                raise ValueError(f'Saved settings differ in {run}. Use the original size and document count or a new run directory.')
+        else:
+            w.save_run_settings(run, 'full', settings, data_release, source_id, python_pins=pins)
 
     w.configure_workflow(settings_by_prompt['baseline'], data_release, source_id, PROJECT)
     train_path = w.prepare_split(runs['baseline'], 'full', 'train')
     docs = load_split(train_path)
-    rows = []
+    rows, claims = [], {}
+    request_failed = False
     for index, (prompt, settings) in enumerate(settings_by_prompt.items(), 1):
         run = runs[prompt]
         w.print_step(f'Prompt {index}/{len(runs)} ({prompt}): {run}')
@@ -125,11 +141,23 @@ def compare_prompts(args, home, models, release):
             w.prepare_split(run, 'full', 'train')
         w.record_runtime(run, 'train')
         row, = train_run(run, 'full', models, docs)
-        rows.append(dict(prompt=prompt, train_docs=args.train_docs, **row))
+        cfg = w.selected_config(run)
+        records = load_raw(Path(cfg['_root']) / 'train.jsonl')
+        if set(records) != set(range(args.train_docs)):
+            raise ValueError(f'{run} has raw records outside the shared TRAIN sample or is incomplete.')
+        request_failed |= any(record.get('error') for record in records.values())
+        claims[prompt], quote_count = raw_claims(cfg, records, docs)
+        n_predictions = len(claims[prompt])
+        rows.append(dict(prompt=prompt, train_docs=args.train_docs, **row, raw_predictions=n_predictions,
+                         quotes_found=quote_count, quote_exists_rate=quote_count / n_predictions if n_predictions else None))
 
     report = home / 'full' / 'prompt_comparison.csv'
     w.write_csv(report, rows)
     print('Prompt comparison:', report)
+    if request_failed:
+        print('Some model requests failed. Repeat the command to retry those documents before the citation audit.')
+    else:
+        review_citations(report.parent, claims, args.train_docs)
 
 
 def run_workflow(args):

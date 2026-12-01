@@ -18,6 +18,7 @@ from kgrepair.evaluate import COUNT_KEYS, aggregate, evaluate_all, sample_docs
 from kgrepair.extract import attach_ids, load_raw, parse_extraction, run_extract
 from kgrepair.freeze import assert_test_frozen, freeze_test_configuration
 from kgrepair.matching import match_names
+from kgrepair.llm import MockBackend
 from kgrepair.report import pilot_report
 from kgrepair.repair import canonicalize, find_quote, provenance_rule, schema_check
 from kgrepair.judge import Judge
@@ -86,6 +87,82 @@ def test_test_cache_generated_before_freeze_is_reused_after_freeze(tmp_path, mon
             generation.assert_not_called()
         assert cache.read_bytes() == before
         assert (run / 'test/results/auto_metrics.csv').is_file()
+
+
+def test_train_prompt_comparison_reuses_legacy_cache_and_scores_raw_audit(tmp_path):
+    baseline = tmp_path / 'baseline' / 'full'
+    data = workflow.split_path(baseline, 'full', 'train')
+    data.parent.mkdir(parents=True)
+    workflow.write_json(data, list(workflow.synthetic_docs()))
+    source_id, pins, (commit, _) = workflow_cli.project_release()
+    release = (commit, {data.name: workflow.sha256_file(data)})
+    args = ['--config', str(ROOT / 'config.yaml'), 'workflow', '--stage', 'compare-prompts',
+            '--relation-counts', '1', '--train-docs', '10', '--run-dir', str(tmp_path)]
+    backend_calls = []
+
+    class TestBackend(MockBackend):
+        def generate(self, *args, **kwargs):
+            backend_calls.append(self.cfg.get('evidence_ids', False))
+            return super().generate(*args, **kwargs)
+
+    with patch.dict(workflow.__dict__):
+        with (patch.object(workflow_cli, 'project_release',
+                           return_value=(workflow_cli.RESUMABLE_SOURCES[-1], pins, release)),
+              patch.object(workflow, 'PROMPT_VARIANTS', ('baseline', 'compact', 'context')),
+              patch.object(workflow, 'start_models'),
+              patch('kgrepair.extract.make_backend', TestBackend),
+              patch('kgrepair.prompt_audit.review_citations')):
+            assert main(args) == 0
+        legacy = [baseline / 'run_lock.json',
+                  *(tmp_path / prompt / 'full/train/top_1/train.jsonl' for prompt in ('baseline', 'compact', 'context'))]
+        before = [path.read_bytes() for path in legacy]
+        backend_calls.clear()
+        with (patch.object(workflow_cli, 'project_release', return_value=(source_id, pins, release)),
+              patch.object(workflow, 'start_models'),
+              patch('kgrepair.extract.make_backend', TestBackend)):
+            assert main(args) == 0
+        assert backend_calls == [True] * 10
+        report = tmp_path / 'full'
+        with (report / 'prompt_comparison.csv').open(encoding='utf-8-sig', newline='') as stream:
+            automatic = list(csv.DictReader(stream))
+        assert [row['prompt'] for row in automatic] == list(workflow.PROMPT_VARIANTS)
+        assert len({row['gold'] for row in automatic}) == 1
+
+        sheet = report / 'citation_labels.csv'
+        with sheet.open(encoding='utf-8-sig', newline='') as stream:
+            rows = list(csv.DictReader(stream))
+        assert 0 < len(rows) <= 60 and 'prompt' not in rows[0]
+        for row in rows:
+            row.update(fact_correct='yes', quote_supports_relation='yes')
+        workflow.write_csv(sheet, rows)
+
+        with (patch.object(workflow_cli, 'project_release', return_value=(source_id, pins, release)),
+              patch.object(workflow, 'start_models') as ollama,
+              patch('kgrepair.llm.OllamaBackend.generate') as generation):
+            assert main(args) == 0
+            ollama.assert_not_called()
+            generation.assert_not_called()
+        with (report / 'citation_summary.csv').open(encoding='utf-8-sig', newline='') as stream:
+            summary = list(csv.DictReader(stream))
+        assert [row['prompt'] for row in summary] == list(workflow.PROMPT_VARIANTS)
+        assert all(row['audited'] == row['correct_and_supported'] for row in summary)
+        assert [path.read_bytes() for path in legacy] == before
+
+
+def test_evidence_ids_copy_source_and_keep_invalid_claims_in_raw():
+    source = ['Ada Lovelace lived in England.', 'She was born in London.']
+    base = dict(head='e1', relation='P19', tail='e2', quote='invented text')
+    raw = json.dumps(dict(entities=[], triples=[dict(base, evidence_ids=ids)
+                                              for ids in ([1, 0], [1, 4], [True], [0, 0])]))
+    parsed, error, _ = parse_extraction(raw, source_sentences=source)
+    assert error is None
+    valid, out_of_range, boolean, repeated = parsed['triples']
+    assert valid['quote'] == '\n'.join(reversed(source))
+    assert valid['sent_id'] == 1
+    assert out_of_range['quote'] == boolean['quote'] == ''
+    assert repeated['evidence_ids'] == [0]
+    legacy, _, _ = parse_extraction(raw)
+    assert legacy['triples'][0]['quote'] == 'invented text'
 
 
 def make_doc(i):

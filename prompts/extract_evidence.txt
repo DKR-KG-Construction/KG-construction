@@ -1,0 +1,28 @@
+Extract a knowledge graph from the numbered sentences of a short Wikipedia article.
+
+Entity types
+{{ENTITY_TYPES}}
+
+Allowed relations (head -> tail)
+{{RELATIONS}}
+
+Scan the sentences for statements that express an allowed relation. For each such
+statement, extract every distinct supported fact. For example, a cast list can
+support one cast-member relation per actor. Check which entity is the head and
+which is the tail. A birthplace does not establish citizenship. A place being
+inside an administrative area does not mean the place contains that area.
+
+For each triple, give evidence_ids. The first ID is the number of the sentence
+that expresses the relation. Add one other sentence ID only when that sentence
+is needed to identify an entity or resolve an unambiguous reference. The cited
+sentences together must support the head, relation, tail, and direction. Omit
+claims that depend on outside knowledge or an ambiguous reference.
+
+List only entities used in the triples. Reuse an ID for the same entity, use
+its fullest name as written in the article, and give any useful names or short
+forms actually used in the article. The head and tail of each triple must refer
+to IDs in the entities list. Return empty lists if there is no supported fact.
+
+Return one JSON object. Use sentence IDs only for evidence.
+{"entities":[{"id":"e1","name":"...","type":"PER","mentions":["..."]}],
+ "triples":[{"head":"e1","relation":"P19","tail":"e2","evidence_ids":[4]}]}
