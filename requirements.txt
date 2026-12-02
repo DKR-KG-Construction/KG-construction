@@ -1,4 +1,4 @@
-# Pinned dependencies for the local workflow, Colab and tests (CPython 3.11–3.14).
+# Pinned dependencies for CPU replay, the local workflow and tests (CPython 3.11–3.14).
 certifi==2026.7.22
 charset-normalizer==3.5.1
 colorama==0.4.6

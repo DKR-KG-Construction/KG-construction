@@ -14,22 +14,13 @@ from . import workflow as w
 from .data import load_split, sentences
 from .evaluate import aggregate
 from .extract import load_raw, relation_groups, run_extract
+from .layout import training_raw
 from .prompt_audit import raw_claims, review_citations
 from .schema import load_schema
 from .stats import mean_std
 
 SCHEMA_SIZES = (10, 12, 16, 20, 30)
 SEEDS = (0, 1, 2, 3, 4)
-# Manually written demonstration answers based on the cited TRAIN text.
-# The gold labels of these documents are never used to build the demonstrations.
-TRAIN_EXAMPLES = (
-    (1300, (0,), (('Sanford', 'LOC'), ('York County', 'LOC'), ('United States', 'LOC')),
-     ((1, 'P131', 2, (0,)), (1, 'P17', 3, (0,)))),
-    (1342, (6,), (('Jeffery', 'PER'), ('U.S.', 'LOC'), ('Sweden', 'LOC')),
-     ((1, 'P27', 2, (0,)), (1, 'P27', 3, (0,)))),
-    (94, (0, 1), (("Sorry I 'm Late", 'MISC'), ('27 May 2014', 'TIME')),
-     ((1, 'P577', 2, (1, 0)),)),
-)
 
 
 def smoke_docs():
@@ -57,15 +48,13 @@ def make_samples(doc_count, per_seed, excluded):
     return samples
 
 
-def demonstration_prompt(docs, relations, mode):
-    if mode == 'smoke':
-        return ('\n\nExample\n[0] Alex was born in Delta .\n'
-                'Illustrated output\n{"entities":[{"id":"e1","name":"Alex","type":"PER","mentions":["Alex"]},'
-                '{"id":"e2","name":"Delta","type":"LOC","mentions":["Delta"]}],'
-                '"triples":[{"head":"e1","relation":"P19","tail":"e2","evidence_ids":[0]}]}\n')
-
-    examples = []
-    for doc_id, sentence_ids, entities, triples in TRAIN_EXAMPLES:
+def demonstration_examples(docs, relations, examples, template):
+    rendered = []
+    for example in examples:
+        doc_id = example['doc_id']
+        sentence_ids = example['sentence_ids']
+        entities = example['entities']
+        triples = example['triples']
         selected = [triple for triple in triples if triple[1] in relations]
         if not selected:
             continue
@@ -78,14 +67,15 @@ def demonstration_prompt(docs, relations, mode):
                                 for i, (name, kind) in enumerate(entities, 1) if i in wanted],
                       triples=[dict(head=f'e{h}', relation=r, tail=f'e{t}', evidence_ids=ids)
                                for h, r, t, ids in selected])
-        examples.append(f'Example passage\n{passage}\nIllustrated output\n{json.dumps(output, ensure_ascii=False)}')
-    return ('\n\nThese TRAIN excerpts illustrate selected claims. Extract all supported allowed facts '
-            'from the actual input. Sentence IDs are local to each passage.\n\n' + '\n\n'.join(examples) + '\n')
+        rendered.append(template.format(passage=passage, output=json.dumps(output, ensure_ascii=False)))
+    return '\n\n'.join(rendered)
 
 
 def share_train_data(source, target, checksum):
     """Snapshot the checked corpus at the location used by ordinary workflow runs."""
     target.parent.mkdir(parents=True, exist_ok=True)
+    if target == source:
+        return
     if not target.exists():
         try:
             os.link(source, target)
@@ -111,7 +101,7 @@ def prepare_variant(project, experiment, mode, variant, settings, specs, docs, t
     schema = load_schema(cfg)
     selection = run / 'train' / 'selection.json'
     w.save_input(selection, json.dumps(dict(relations=size, selection_rule='fixed_train_tuning_candidate')).encode())
-    return parent, run, cfg, schema, directory / 'tuning_raw.jsonl'
+    return parent, run, cfg, schema, training_raw(run, directory, 'tuning_raw.jsonl')
 
 
 def scores(counts, records, quotes_found):
@@ -167,14 +157,14 @@ def tuning_lock(experiment):
         yield
 
 
-def tune(args, project, home, model_store, release, prompt_settings):
+def tune(args, project, home, release, prompt_settings):
     experiment = home / args.mode
     experiment.mkdir(parents=True, exist_ok=True)
     with tuning_lock(experiment):
-        run_tuning(args, project, experiment, model_store, release, prompt_settings)
+        run_tuning(args, project, experiment, release, prompt_settings)
 
 
-def run_tuning(args, project, experiment, model_store, release, prompt_settings):
+def run_tuning(args, project, experiment, release, prompt_settings):
     mode = args.mode
     sizes = (2, 3) if mode == 'smoke' else SCHEMA_SIZES
     if args.schema_size is not None and args.schema_size not in sizes:
@@ -192,7 +182,13 @@ def run_tuning(args, project, experiment, model_store, release, prompt_settings)
     checksum = w.sha256_file(train)
     docs = load_split(train)
     per_seed = 2 if mode == 'smoke' else args.train_docs
-    excluded = set() if mode == 'smoke' else set(range(25)) | {example[0] for example in TRAIN_EXAMPLES}
+    prompt_dir = project / 'prompts/extraction'
+    examples = [] if mode == 'smoke' else json.loads((prompt_dir / 'fewshot_examples.json').read_text(encoding='utf-8'))
+    fewshot_file = 'fewshot_smoke.txt' if mode == 'smoke' else 'evidence_fewshot.txt'
+    fewshot_template = (prompt_dir / fewshot_file).read_text(encoding='utf-8')
+    example_template = (prompt_dir / 'fewshot_example.txt').read_text(encoding='utf-8')
+    grouped_template = (prompt_dir / 'evidence_grouped.txt').read_text(encoding='utf-8')
+    excluded = set() if mode == 'smoke' else set(range(25)) | {example['doc_id'] for example in examples}
     samples = make_samples(len(docs), per_seed, excluded)
     ids = {i for block in samples.values() for i in block}
     ranked, frequencies = w.rank_train_relations(docs)
@@ -223,22 +219,26 @@ def run_tuning(args, project, experiment, model_store, release, prompt_settings)
             relation_ids = {spec['id'] for spec in specs}
             settings = copy.deepcopy(prompt_settings.get(variant, prompt_settings['evidence']))
             settings.update(prompt_variant=variant, train=dict(relation_counts=[size], docs=per_seed, fixed_schema=True))
+            key = settings['base_config']['extractor']['prompt_file']
             if variant == 'evidence_fewshot':
-                key = settings['base_config']['extractor']['prompt_file']
-                settings['prompts'][key] += demonstration_prompt(docs, relation_ids, mode)
+                rendered = demonstration_examples(docs, relation_ids, examples, example_template)
+                settings['prompts'][key] = fewshot_template.replace(
+                    '{{EVIDENCE}}', settings['prompts'][key]
+                ).replace('{{EXAMPLES}}', rendered)
             elif variant == 'evidence_grouped':
+                settings['prompts'][key] = grouped_template.replace('{{EVIDENCE}}', settings['prompts'][key])
                 settings['base_config']['extractor']['relation_groups'] = 2
             parent, run, cfg, schema, raw = prepare_variant(
                 project, experiment, mode, variant, settings, specs, docs, train, checksum, release
             )
             group_ids = [list(group['relations']) for group in relation_groups(cfg, schema)]
-            w.save_input(raw.parent / 'relation_groups.json', json.dumps(group_ids, indent=2).encode())
+            w.save_input(Path(cfg['_root']) / 'relation_groups.json', json.dumps(group_ids, indent=2).encode())
             cached = load_raw(raw) if raw.is_file() else {}
             if set(cached) - ids:
                 raise ValueError(f'{raw} contains records outside the fixed TRAIN selection.')
             if not models_ready and any(i not in cached or cached[i].get('error') or cached[i].get('raw') is None
                                         for i in ids):
-                w.start_models(mode, model_store, cfg['extractor']['model'], run=experiment, stage='tune')
+                w.start_models(mode, cfg['extractor']['model'], run=experiment, stage='tune')
                 models_ready = True
             w.print_step(f'{title} {index + 1}/{len(candidates)}: {name}')
 

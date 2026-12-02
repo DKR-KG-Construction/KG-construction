@@ -1,4 +1,4 @@
-"""Command line access to the same stages used in the Colab notebooks."""
+"""Command line access to the experiment workflow."""
 
 import hashlib
 import json
@@ -11,10 +11,13 @@ from . import workflow as w
 from .config import load_config, rpath
 from .data import load_split
 from .extract import load_raw
+from .layout import training_raw
 
 PROJECT = Path(__file__).resolve().parents[2]
 # These releases use the same extractor fingerprints, dataset pins and evaluation rules.
 RESUMABLE_SOURCES = (
+    'b28f5c1724ae525a0446bc4856c7d1568d5471c881b5ed385bb0fcf6b9766502',  # frozen final evidence
+    '21a2e52aa8970c73daf355b1b2652a3729c93b0f400c165f983291355eefed3b',  # e706f5b five-block tuning
     'b821945a32909cbcc34a1a20a25d27e55dd52e9aadf7c179e5ed590b746bc482',  # 42074a3 raw TRAIN citation audit
     '530a83ad9166895498e67be0619eafa8e7ee9962ec06fe1d9224769772f8b289',  # a90b6b6 raw TEST extraction
     'b3a96aaf5899f3ec29286d3e841c5fe7a29d9e89f19806027ec73fce7025b5a2',  # 9ad677c fixed schema
@@ -56,6 +59,7 @@ def project_release():
     requirements = PROJECT / 'requirements.txt'
     sources = sorted((PROJECT / 'src/kgrepair').glob('*.py')) + [requirements, PROJECT / 'scripts/CHECKSUMS.sha256',
                                                              PROJECT / 'scripts/download_data.sh']
+    sources.extend(path for path in (PROJECT / 'prompts').rglob('*') if path.suffix in {'.txt', '.json'})
     inventory = {p.relative_to(PROJECT).as_posix(): p.read_text(encoding='utf-8') for p in sources}
     source_id = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
     pins = [line for line in requirements.read_text(encoding='utf-8').splitlines() if line and not line.startswith('#')]
@@ -88,26 +92,31 @@ def doctor(pins):
 
 def build_run_settings(args, variants):
     base = load_config(args.config)
-    extractor = rpath(base, base['extractor']['prompt_file']).read_text(encoding='utf-8')
-    judge = rpath(base, base['judge']['prompt_file']).read_text(encoding='utf-8')
+    extractor_file = base['extractor']['prompt_file']
+    extractor = rpath(base, extractor_file).read_text(encoding='utf-8')
+    judge = {base['judge'][field]: rpath(base, base['judge'][field]).read_text(encoding='utf-8')
+             for field in ('prompt_file', 'claim_prompt_file') if field in base['judge']}
     settings = {}
     for variant in variants:
-        prompt = ((PROJECT / 'prompts/extract_evidence.txt').read_text(encoding='utf-8')
-                  if variant == 'evidence' else extractor)
-        settings[variant] = w.build_settings(base, prompt, judge, variant, args.relation_counts, args.train_docs,
-                                             w.DEV_PROFILES)
+        if variant == 'baseline':
+            prompt = extractor
+        else:
+            template = PROJECT / 'prompts/extraction' / f'{variant}.txt'
+            prompt = template.read_text(encoding='utf-8').replace('{{BASELINE}}', extractor)
+        settings[variant] = w.build_settings(base, {extractor_file: prompt, **judge}, variant,
+                                             args.relation_counts, args.train_docs, w.DEV_PROFILES)
     return settings
 
 
-def train_run(run, mode, models, docs=None):
+def train_run(run, mode, docs=None):
     if docs is None:
         docs = load_split(w.prepare_split(run, mode, 'train'))
-    rows = w.select_train(run, mode, models, docs=docs)
+    rows = w.select_train(run, mode, docs=docs)
     w.prepare_dev_profiles(run, docs)
     return rows
 
 
-def compare_prompts(args, home, models, release):
+def compare_prompts(args, home, release):
     from .prompt_audit import raw_claims, review_citations
 
     if args.mode != 'full':
@@ -145,9 +154,9 @@ def compare_prompts(args, home, models, release):
                     staged.replace(path)
             w.prepare_split(run, 'full', 'train')
         w.record_runtime(run, 'train')
-        row, = train_run(run, 'full', models, docs)
+        row, = train_run(run, 'full', docs)
         cfg = w.selected_config(run)
-        records = load_raw(Path(cfg['_root']) / 'train.jsonl')
+        records = load_raw(training_raw(run, Path(cfg['_root'])))
         if set(records) != set(range(args.train_docs)):
             raise ValueError(f'{run} has raw records outside the shared TRAIN sample or is incomplete.')
         request_failed |= any(record.get('error') for record in records.values())
@@ -180,13 +189,13 @@ def run_workflow(args):
         return
     mode = 'smoke' if args.stage == 'smoke' else args.mode
     home = (args.run_dir or Path('outputs/tuning' if args.stage == 'tune' else 'outputs/workflow')).resolve()
-    run, models = home / mode, home.parent / 'ollama_models'
+    run = home / mode
     if args.stage == 'tune':
         from .tuning import tune
-        tune(args, PROJECT, home, models, release, build_run_settings(args, w.PROMPT_VARIANTS))
+        tune(args, PROJECT, home, release, build_run_settings(args, w.PROMPT_VARIANTS))
         return
     if args.stage == 'compare-prompts':
-        compare_prompts(args, home, models, release)
+        compare_prompts(args, home, release)
         return
     if args.stage in {'setup', 'smoke'}:
         settings = build_run_settings(args, (args.prompt,))[args.prompt]
@@ -199,7 +208,7 @@ def run_workflow(args):
         run.mkdir(parents=True, exist_ok=True)
         w.SOURCE_ID = source_id
         w.record_runtime(run, 'replay', python_pins=pins)
-        cfg, raw, sample, output = w.test_setup(run, 'full', models, args.archive.resolve())
+        cfg, raw, sample, output = w.test_setup(run, 'full', args.archive.resolve())
         w.evaluate_test(cfg, raw, sample, output)
         _, _, manifest = w.score_outputs(cfg, raw, sample, output)
         print('Evidence:', manifest)
@@ -212,7 +221,7 @@ def run_workflow(args):
     print('Run:', run)
 
     def evaluate_test(cache_only=False):
-        cfg, raw, sample, output = w.test_setup(run, mode, models, allow_generation=not cache_only)
+        cfg, raw, sample, output = w.test_setup(run, mode, allow_generation=not cache_only)
         w.evaluate_test(cfg, raw, sample, output)
         if mode == 'smoke':
             w.fill_smoke_labels(cfg, sample, output)
@@ -227,14 +236,14 @@ def run_workflow(args):
         for split in (args.split,) if args.split else ('train', 'dev', 'test'):
             print(w.prepare_split(run, mode, split))
     elif args.stage == 'pilot':
-        w.pilot(run, mode, models)
+        w.pilot(run, mode)
     elif args.stage == 'train':
-        train_run(run, mode, models)
+        train_run(run, mode)
     elif args.stage == 'extract':
         if args.split == 'dev':
-            w.extract_dev(run, mode, models)
+            w.extract_dev(run, mode)
         elif args.split == 'test':
-            _, raw = w.extract_test_baseline(run, mode, models, allow_early=True)
+            _, raw = w.extract_test_baseline(run, mode, allow_early=True)
             print('TEST raw cache:', raw)
         else:
             raise ValueError('Choose --split dev or --split test. Use pilot or train for TRAIN extraction.')
@@ -242,7 +251,7 @@ def run_workflow(args):
         if args.split == 'dev':
             if args.cached_only:
                 raise ValueError('--cached-only applies to TEST evaluation. For CPU DEV evaluation select a profile without the judge.')
-            job = w.evaluate_dev(run, mode, models, args.dev_mode, args.profile, args.combination)
+            job = w.evaluate_dev(run, mode, args.dev_mode, args.profile, args.combination)
             print('DEV comparison:', job / 'comparison.csv')
         elif args.split == 'test':
             evaluate_test(args.cached_only)
@@ -251,16 +260,16 @@ def run_workflow(args):
     elif args.stage == 'freeze':
         w.freeze_decision(run, mode)
     elif args.stage == 'score':
-        cfg, raw, sample, output = w.test_setup(run, mode, models, allow_generation=False)
+        cfg, raw, sample, output = w.test_setup(run, mode, allow_generation=False)
         _, _, manifest = w.score_outputs(cfg, raw, sample, output)
         print('Evidence:', manifest)
     elif args.stage == 'smoke':
         if args.with_ollama:
-            w.ollama_smoke(run, models)
-        w.pilot(run, mode, models)
-        train_run(run, mode, models)
-        w.extract_dev(run, mode, models)
+            w.ollama_smoke(run)
+        w.pilot(run, mode)
+        train_run(run, mode)
+        w.extract_dev(run, mode)
         if not (run / 'test_selection.json').exists():
-            w.evaluate_dev(run, mode, models)
+            w.evaluate_dev(run, mode)
             w.freeze_decision(run, mode)
         evaluate_test()

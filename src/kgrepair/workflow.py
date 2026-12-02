@@ -1,4 +1,4 @@
-"""Shared experiment stages for the command line and the Colab notebooks."""
+"""Experiment stages used by the command-line workflow."""
 
 import copy
 import csv
@@ -14,7 +14,6 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from html import escape
 from importlib import metadata
 from pathlib import Path
 from statistics import mean, median, quantiles
@@ -27,9 +26,10 @@ from .annotate import sample_proposal_annotation, score_proposal_annotation
 from .config import load_config, rpath
 from .data import gold_triples, load_split, sentences
 from .evaluate import aggregate, eval_doc, evaluate_all, raw_correct
-from .extract import fingerprint, load_raw, run_extract, validate_test_raw
+from .extract import export_triples, fingerprint, load_raw, run_extract, validate_test_raw
 from .freeze import assert_test_frozen, freeze_test_configuration
 from .judge import Judge
+from .layout import VERSION, legacy_layout, run_data, split_file as split_path, training_raw
 from .matching import map_entities
 from .pipeline import FLAGS_BY_NAME, DocRun
 from .repair import provenance_rule
@@ -37,7 +37,8 @@ from .schema import build_schema, load_schema
 
 REPO = Path(__file__).resolve().parents[2]
 SOURCE_ID = None
-COLAB_RUNTIME = False
+ACTIVE_SETTINGS = None
+DATA_RELEASE = None
 
 OLLAMA_VERSION = '0.13.5'
 OLLAMA_RELEASE_SHA256 = '41fb93ff8be35e4d2d22bafd1c42b487efb15b766076d976766bd1ee4db3f8e2'
@@ -48,6 +49,11 @@ MODEL_DIGESTS = {
 DEFAULT_RELATION_COUNTS = tuple(range(10, 21, 2))
 DEFAULT_TRAIN_DOCS = 25
 PROMPT_VARIANTS = ('baseline', 'compact', 'context', 'evidence')
+PROMPT_SNAPSHOTS = (
+    ('extractor', 'prompt_file', 'extract.txt'),
+    ('judge', 'prompt_file', 'judge.txt'),
+    ('judge', 'claim_prompt_file', 'judge_claim.txt'),
+)
 EXTRA_RELATIONS = {
     'P527': ('has part', 'head includes tail as a part'),
     'P361': ('part of', 'head is a part of tail'),
@@ -79,23 +85,12 @@ DEV_PROFILES = {
 }
 
 
-def configure_workflow(settings, data_release, source_id, runtime_root, *, colab=False):
-    global REPO, SOURCE_ID, NOTEBOOK_DATA_RELEASE, COLAB_RUNTIME
-    global NOTEBOOK_BASE_CONFIG, NOTEBOOK_PROMPTS, NOTEBOOK_TRAIN, NOTEBOOK_DEV_PROFILES
+def configure_workflow(settings, data_release, source_id, runtime_root):
+    global REPO, SOURCE_ID, DATA_RELEASE, ACTIVE_SETTINGS
     REPO = Path(runtime_root)
-    REPO.mkdir(parents=True, exist_ok=True)
     SOURCE_ID = source_id
-    NOTEBOOK_DATA_RELEASE = data_release
-    COLAB_RUNTIME = colab
-    NOTEBOOK_BASE_CONFIG = settings['base_config']
-    NOTEBOOK_PROMPTS = settings['prompts']
-    NOTEBOOK_TRAIN = settings['train']
-    NOTEBOOK_DEV_PROFILES = settings['dev_profiles']
-
-
-def check_mode(mode):
-    if mode not in {'smoke', 'full'}:
-        raise ValueError("MODE must be 'smoke' or 'full'.")
+    DATA_RELEASE = data_release
+    ACTIVE_SETTINGS = settings
 
 
 def print_step(*args):
@@ -109,7 +104,7 @@ def format_duration(seconds):
 
 
 class Progress:
-    """Show one live progress bar per phase, with a console fallback."""
+    """Report elapsed time, progress and an estimated time remaining."""
 
     def __init__(self, label, unit='documents'):
         self.label = label
@@ -117,16 +112,6 @@ class Progress:
         self.started = None
         self.last_update = None
         self.last_detail = None
-        self.handle = None
-        self.display = None
-        try:
-            from IPython import get_ipython
-            from IPython.display import HTML, display
-        except ImportError:
-            return
-        if getattr(get_ipython(), 'kernel', None) is not None:
-            self.display = display
-            self.html = HTML
 
     def __call__(self, done, total, cached=0, *, detail=''):
         now = time.monotonic()
@@ -149,16 +134,7 @@ class Progress:
         else:
             status += ' · ETA pending first result'
         label = f'{self.label} · {detail}' if detail else self.label
-        if self.display is None:
-            print_step(f'{label}: {status}'.replace(' · ', ' | '))
-            return
-        content = self.html(f'<div><strong>{escape(label)}</strong> · {escape(status)}<br>'
-                            f'<progress value="{done if total else 1}" max="{total or 1}" '
-                            f'style="width: min(100%, 44em);"></progress></div>')
-        if self.handle is None:
-            self.handle = self.display(content, display_id=True)
-        else:
-            self.handle.update(content)
+        print_step(f'{label}: {status}'.replace(' \u00b7 ', ' | '))
 
 
 def write_csv(path, rows):
@@ -219,27 +195,6 @@ def record_runtime(run, stage, **extra):
         write_json(path, [*history, record])
 
 
-def show_rows(rows, columns=None):
-    from IPython.display import HTML, display
-
-    if not rows:
-        return
-    columns = columns or list(rows[0])
-    heading = ''.join(f'<th>{escape(name)}</th>' for name in columns)
-    body = ''.join('<tr>' + ''.join(f'<td>{escape(str(row[name]))}</td>' for name in columns) + '</tr>'
-                   for row in rows)
-    display(HTML(f'<table><thead><tr>{heading}</tr></thead><tbody>{body}</tbody></table>'))
-
-
-def show_csv(path, columns=None, largest_sample=False):
-    with path.open(encoding='utf-8-sig', newline='') as stream:
-        rows = list(csv.DictReader(stream))
-    if largest_sample and rows:
-        largest = max(int(row['n_docs']) for row in rows)
-        rows = [row for row in rows if int(row['n_docs']) == largest]
-    show_rows(rows, columns)
-
-
 def synthetic_docs():
     for i in range(10):
         person, place = f'Person{i}', f'City{i}'
@@ -252,12 +207,6 @@ def synthetic_docs():
         }
 
 
-def split_path(run, mode, split):
-    if split not in {'train', 'dev', 'test'}:
-        raise ValueError(f'Unknown dataset split: {split}')
-    return run / 'data' / (f'{split}.json' if mode == 'smoke' else f'{split}_revised.json')
-
-
 def prepare_split(run, mode, split):
     path = split_path(run, mode, split)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,8 +215,7 @@ def prepare_split(run, mode, split):
             write_json(path, list(synthetic_docs()))
         return path
     print_step(f'Checking Re-DocRED {split.upper()} data…')
-    release = globals().get('NOTEBOOK_DATA_RELEASE')
-    commit, checksums = release if release is not None else dataset_release(REPO)
+    commit, checksums = DATA_RELEASE or dataset_release(REPO)
     checksum = checksums[path.name]
     if not path.exists():
         url = f'https://raw.githubusercontent.com/tonytan48/Re-DocRED/{commit}/data/{path.name}'
@@ -288,23 +236,24 @@ def prepare_split(run, mode, split):
 
 
 def base_config():
-    if 'NOTEBOOK_BASE_CONFIG' in globals():
-        return copy.deepcopy(NOTEBOOK_BASE_CONFIG)
+    if ACTIVE_SETTINGS is not None:
+        return copy.deepcopy(ACTIVE_SETTINGS['base_config'])
     return yaml.safe_load((REPO / 'config.yaml').read_text(encoding='utf-8'))
 
 
 def prompt_bytes(name):
-    if 'NOTEBOOK_PROMPTS' in globals():
-        return NOTEBOOK_PROMPTS[name].encode('utf-8')
+    if ACTIVE_SETTINGS is not None:
+        return ACTIVE_SETTINGS['prompts'][name].encode('utf-8')
     return (REPO / name).read_bytes()
 
 
 def new_config(run, mode, directory, *, live_extractor=False):
     cfg = base_config()
     set_run_paths(cfg, run, mode, directory)
-    for role, name in (('extractor', 'extract.txt'), ('judge', 'judge.txt')):
-        save_input(directory / name, prompt_bytes(cfg[role]['prompt_file']))
-        cfg[role]['prompt_file'] = name
+    for role, field, name in PROMPT_SNAPSHOTS:
+        if field in cfg[role]:
+            save_input(directory / name, prompt_bytes(cfg[role][field]))
+            cfg[role][field] = name
     cfg['judge']['enabled'] = False
     if mode == 'smoke':
         cfg['judge'].update(backend='mock', model='mock')
@@ -316,10 +265,11 @@ def new_config(run, mode, directory, *, live_extractor=False):
 
 
 def set_run_paths(cfg, run, mode, directory):
-    """Keep every referenced experiment input under the portable run directory."""
+    """Store portable paths relative to the generated configuration."""
     paths = {split: split_path(run, mode, split) for split in ('train', 'dev', 'test')}
-    paths.update(raw_dir=run / 'raw', results_dir=run / 'test/results',
-                 annotation_dir=run / 'test/annotation', judge_cache=run / 'judge/cache.jsonl')
+    storage = run if legacy_layout(run) else run_data(run)
+    paths.update(raw_dir=storage / 'raw', results_dir=run / 'test/results',
+                 annotation_dir=run / 'test/annotation', judge_cache=storage / 'judge/cache.jsonl')
     cfg['paths'].update({key: Path(os.path.relpath(path, directory)).as_posix() for key, path in paths.items()})
     cfg['paths'].update(schema='schema.json', test_freeze='test_freeze.json')
 
@@ -330,21 +280,13 @@ def save_config(directory, cfg):
     return load_config(path)
 
 
-def build_settings(base, extractor_prompt, judge_prompt, prompt_variant, relation_counts, train_docs, dev_profiles):
+def build_settings(base, prompts, prompt_variant, relation_counts, train_docs, dev_profiles):
     if prompt_variant not in PROMPT_VARIANTS:
         raise ValueError(f"Use one of these prompt variants: {', '.join(PROMPT_VARIANTS)}.")
     base = copy.deepcopy({key: value for key, value in base.items() if not key.startswith('_')})
-    if prompt_variant == 'compact':
-        extractor_prompt += '\nKeep the JSON concise. Merge repeated mentions and omit unsupported or ambiguous claims.\n'
-    elif prompt_variant == 'context':
-        extractor_prompt += ('\nInclude distinct supported relations even when their entities are referenced indirectly. '
-                             'When a sentence expresses a relation, use the immediately preceding or following sentence '
-                             'to resolve an unambiguous pronoun or shortened name. Cite the sentence that expresses '
-                             'the relation and copy the quote exactly from that sentence.\n')
-    elif prompt_variant == 'evidence':
+    if prompt_variant == 'evidence':
         base['extractor']['evidence_ids'] = True
-    return dict(base_config=base, prompts={base['extractor']['prompt_file']: extractor_prompt,
-                                           base['judge']['prompt_file']: judge_prompt},
+    return dict(base_config=base, prompts=prompts,
                 prompt_variant=prompt_variant, train=dict(relation_counts=relation_counts, docs=train_docs),
                 dev_profiles=dev_profiles)
 
@@ -354,7 +296,9 @@ def save_run_settings(run, mode, settings, data_release, source_id, **release_in
     path = run / 'settings.json'
     save_input(path, (json.dumps(settings, indent=2, ensure_ascii=False) + '\n').encode('utf-8'))
     commit, checksums = data_release
-    lock = dict(source_id=source_id, settings_sha256=sha256_file(path), mode=mode,
+    existing = run / 'run_lock.json'
+    layout = {'layout': VERSION} if not existing.exists() or not legacy_layout(run) else {}
+    lock = dict(source_id=source_id, settings_sha256=sha256_file(path), mode=mode, **layout,
                 redocred_commit=commit, redocred_sha256=checksums,
                 ollama_version=OLLAMA_VERSION, ollama_linux_sha256=OLLAMA_RELEASE_SHA256,
                 ollama_model_digests=MODEL_DIGESTS, **release_info)
@@ -386,63 +330,14 @@ def ollama_ready():
         return False
 
 
-def pinned_ollama(model_store):
-    if platform.system() != 'Linux' or platform.machine().lower() not in {'x86_64', 'amd64'}:
-        raise RuntimeError('The pinned Ollama binary requires a Linux x86-64 runtime. Use Colab T4 in full mode.')
-    install = REPO.parent / f'ollama-{OLLAMA_VERSION}'
-    binary = install / 'bin' / 'ollama'
-    verified = install / '.release-sha256'
-    if binary.is_file() and verified.is_file() and verified.read_text().strip() == OLLAMA_RELEASE_SHA256:
-        return binary
-    filename = 'ollama-linux-amd64.tgz'
-    cache = model_store.parent / 'ollama_runtime' / OLLAMA_VERSION
-    cache.mkdir(parents=True, exist_ok=True)
-    package = cache / filename
-    if not package.exists():
-        print_step(f'Downloading Ollama {OLLAMA_VERSION} to the Drive runtime cache…')
-        url = f'https://github.com/ollama/ollama/releases/download/v{OLLAMA_VERSION}/{filename}'
-        with tempfile.TemporaryDirectory(prefix='download-', dir=cache) as directory:
-            staging = Path(directory) / filename
-            subprocess.run(['curl', '--fail', '--location', '--progress-bar', '--retry', '3',
-                            '--output', str(staging), url], check=True)
-            if sha256_file(staging) != OLLAMA_RELEASE_SHA256:
-                raise ValueError('The downloaded Ollama release has the wrong SHA-256.')
-            staging.replace(package)
-    elif sha256_file(package) != OLLAMA_RELEASE_SHA256:
-        raise ValueError(f'Ollama archive checksum mismatch. Move {package} out of the runtime cache and rerun.')
-    print_step(f'Extracting pinned Ollama {OLLAMA_VERSION}…')
-    install.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['tar', '-xzf', str(package), '-C', str(install)], check=True)
-    if not binary.is_file():
-        raise FileNotFoundError(f'Pinned Ollama binary missing from {package}.')
-    verified.write_text(OLLAMA_RELEASE_SHA256 + '\n', encoding='utf-8')
-    return binary
-
-
-def start_models(mode, model_store, *models, run=None, stage=None):
+def start_models(mode, *models, run=None, stage=None):
     if mode == 'smoke':
         return
     gpu = gpu_details()
     print_step(f'NVIDIA device report: {gpu or "unavailable"}')
-    if COLAB_RUNTIME:
-        binary = str(pinned_ollama(model_store))
-        model_store.mkdir(parents=True, exist_ok=True)
-        os.environ['OLLAMA_MODELS'] = str(model_store)
-        os.environ['OLLAMA_HOST'] = '127.0.0.1:11434'
-    else:
-        binary = shutil.which('ollama')
-        if not binary or not ollama_ready():
-            raise RuntimeError(f'Install Ollama {OLLAMA_VERSION} and start it at 127.0.0.1:11434; see README.md.')
-    if not ollama_ready():
-        log = REPO.parent / f'ollama-{OLLAMA_VERSION}.log'
-        with log.open('ab', buffering=0) as stream:
-            subprocess.Popen([str(binary), 'serve'], stdout=stream, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            if ollama_ready():
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError(f'Ollama did not start. See {log}.')
+    binary = shutil.which('ollama')
+    if not binary or not ollama_ready():
+        raise RuntimeError(f'Install Ollama {OLLAMA_VERSION} and start it at 127.0.0.1:11434; see README.md.')
     actual_version = ollama_api('version')['version']
     if actual_version != OLLAMA_VERSION:
         raise RuntimeError(f'Ollama {actual_version} is active. Restart the runtime to use {OLLAMA_VERSION}.')
@@ -460,7 +355,6 @@ def start_models(mode, model_store, *models, run=None, stage=None):
         model_digests[model] = actual
     if run is not None and stage is not None:
         record_runtime(run, stage, gpu=gpu, ollama=actual_version,
-                       ollama_release_sha256=OLLAMA_RELEASE_SHA256 if COLAB_RUNTIME else None,
                        model_digests=model_digests)
 
 
@@ -543,12 +437,12 @@ def prepare_candidate(run, mode, directory, docs, relations=None, *, live_extrac
     return active
 
 
-def pilot(run, mode, model_store):
+def pilot(run, mode):
     docs = load_split(prepare_split(run, mode, 'train'))
     directory = run / 'pilot'
     cfg = prepare_candidate(run, mode, directory, docs)
-    start_models(mode, model_store, cfg['extractor']['model'], run=run, stage='01')
-    raw = directory / 'train.jsonl'
+    start_models(mode, cfg['extractor']['model'], run=run, stage='pilot')
+    raw = training_raw(run, directory)
     run_extract(cfg, 'train', 10, 0, raw, log=print_step, progress=Progress('TRAIN pilot extraction'))
     diagnostics = write_diagnostics(cfg, raw, directory)
     if diagnostics[0]['documents'] + diagnostics[1]['documents'] == 0:
@@ -557,7 +451,7 @@ def pilot(run, mode, model_store):
     write_csv(directory / 'raw_metrics.csv', [metrics])
 
 
-def ollama_smoke(run, model_store):
+def ollama_smoke(run):
     """Verify live extraction on three short fixture documents, with a fresh cache per check."""
     extractor = base_config()['extractor']
     if extractor['backend'] != 'ollama' or extractor['model'] not in MODEL_DIGESTS:
@@ -568,8 +462,8 @@ def ollama_smoke(run, model_store):
     directory = Path(tempfile.mkdtemp(prefix='check-', dir=attempts))
     print_step('Live Ollama smoke artifacts:', directory)
     cfg = prepare_candidate(run, 'smoke', directory, docs, live_extractor=True)
-    start_models('full', model_store, cfg['extractor']['model'], run=run, stage='ollama_smoke')
-    raw = directory / 'train.jsonl'
+    start_models('full', cfg['extractor']['model'], run=run, stage='ollama_smoke')
+    raw = training_raw(run, directory)
     run_extract(cfg, 'train', 3, 0, raw, log=print_step, progress=Progress('Live Ollama extraction'))
     diagnostics = write_diagnostics(cfg, raw, directory)
     metrics = common_scope_raw(cfg, raw, docs, {'P19'})
@@ -616,12 +510,13 @@ def common_scope_raw(cfg, raw, docs, common_relations):
     return aggregate(raw_counts_by_doc(cfg, load_schema(cfg), load_raw(raw), docs, common_relations).values())
 
 
-def select_train(run, mode, model_store, docs=None):
+def select_train(run, mode, docs=None):
     if docs is None:
         docs = load_split(prepare_split(run, mode, 'train'))
     ranked, frequencies = rank_train_relations(docs)
-    train_settings = globals().get('NOTEBOOK_TRAIN', {'relation_counts': DEFAULT_RELATION_COUNTS,
-                                                     'docs': DEFAULT_TRAIN_DOCS})
+    train_settings = ACTIVE_SETTINGS['train'] if ACTIVE_SETTINGS else {
+        'relation_counts': DEFAULT_RELATION_COUNTS, 'docs': DEFAULT_TRAIN_DOCS,
+    }
     sizes = [1] if mode == 'smoke' else train_settings['relation_counts']
     n_docs = 10 if mode == 'smoke' else train_settings['docs']
     if not sizes or not all(type(n) is int and 1 <= n <= 20 for n in sizes) or not 1 <= n_docs <= len(docs):
@@ -634,11 +529,11 @@ def select_train(run, mode, model_store, docs=None):
     for index, size in enumerate(sizes):
         directory = run / 'train' / f'top_{size}'
         cfg = prepare_candidate(run, mode, directory, docs, specs[:size])
-        raw = directory / 'train.jsonl'
+        raw = training_raw(run, directory)
         if not models_ready:
             cached = load_raw(raw) if raw.is_file() else {}
             if any(i not in cached or cached[i].get('error') or cached[i].get('raw') is None for i in range(n_docs)):
-                start_models(mode, model_store, cfg['extractor']['model'], run=run, stage='02')
+                start_models(mode, cfg['extractor']['model'], run=run, stage='train')
                 models_ready = True
         started = time.monotonic()
 
@@ -696,7 +591,7 @@ def selected_config(run):
 
 
 def profile_specs():
-    return globals().get('NOTEBOOK_DEV_PROFILES', DEV_PROFILES)
+    return ACTIVE_SETTINGS['dev_profiles'] if ACTIVE_SETTINGS else DEV_PROFILES
 
 
 def profile_dir(run, name):
@@ -706,7 +601,7 @@ def profile_dir(run, name):
 
 
 def prepare_dev_profiles(run, train_docs):
-    """Build repair candidates from TRAIN while preserving the extractor shown in notebook 02."""
+    """Build repair candidates from TRAIN while preserving the selected extractor."""
     base = selected_config(run)
     base_schema = load_schema(base)
     expected = fingerprint(base, base_schema, 'dev')
@@ -729,9 +624,10 @@ def prepare_dev_profiles(run, train_docs):
             if block not in allowed or not set(changes) <= allowed[block]:
                 raise ValueError(f'{name} includes an unsupported repair setting in {block!r}.')
             cfg[block].update(changes)
-        for role in ('extractor', 'judge'):
-            prompt = base[role]['prompt_file']
-            save_input(directory / prompt, rpath(base, prompt).read_bytes())
+        for role, field, name in PROMPT_SNAPSHOTS:
+            if field in base[role]:
+                save_input(directory / name, rpath(base, base[role][field]).read_bytes())
+                cfg[role][field] = name
         schema = build_schema(cfg, train_docs)
         active = save_config(directory, cfg)
         if fingerprint(active, schema, 'dev') != expected:
@@ -747,11 +643,13 @@ def load_profile(run, name):
     return load_config(path)
 
 
-def extract_dev(run, mode, model_store):
+def extract_dev(run, mode):
     cfg = selected_config(run)
-    prepare_split(run, mode, 'dev')
-    start_models(mode, model_store, cfg['extractor']['model'], run=run, stage='03')
-    raw = run / 'raw' / 'dev.jsonl'
+    docs = load_split(prepare_split(run, mode, 'dev'))
+    raw = rpath(cfg, cfg['paths']['raw_dir']) / 'dev.jsonl'
+    records = load_raw(raw) if raw.is_file() else {}
+    if len(records) != len(docs) or any(row.get('error') or row.get('raw') is None for row in records.values()):
+        start_models(mode, cfg['extractor']['model'], run=run, stage='extract_dev')
     run_extract(cfg, 'dev', None, 0, raw, log=print_step, progress=Progress('DEV extraction'))
     write_diagnostics(cfg, raw, run / 'dev')
 
@@ -824,7 +722,7 @@ def provenance_audit(cfg, raw_path, split, output, n, judge=None, *, quote_rules
         raise ValueError(f'Audit item IDs no longer match {key_path}.')
     labels = {'yes', 'no', 'uncertain'}
     if not all(row['fact_correct'] in labels and row['quote_supports_relation'] in labels for row in rows):
-        print_step(f'Fill the two audit labels with yes, no or uncertain in {sheet}, then rerun this cell.')
+        print_step(f'Fill the two audit labels with yes, no or uncertain in {sheet}, then repeat the command.')
         return None
     summary = []
     for field in (*key.get('quote_rules', ['quote_exists']), 'support_filter'):
@@ -858,7 +756,7 @@ def provenance_audit(cfg, raw_path, split, output, n, judge=None, *, quote_rules
     return summary
 
 
-def evaluate_dev(run, mode, model_store, dev_mode='compare', single_profile='default', single_config='C+S'):
+def evaluate_dev(run, mode, dev_mode='compare', single_profile='default', single_config='C+S'):
     if dev_mode not in {'compare', 'single'}:
         raise ValueError("DEV_MODE must be 'compare' or 'single'.")
     if (run / 'test_selection.json').exists():
@@ -870,8 +768,9 @@ def evaluate_dev(run, mode, model_store, dev_mode='compare', single_profile='def
             else [(single_profile, single_config)])
     job = run / 'dev' / ('compare' if dev_mode == 'compare' else f'single_{single_profile}_{single_config.replace("+", "_")}')
     prepare_split(run, mode, 'dev')
-    raw = run / 'raw' / 'dev.jsonl'
-    check_cache(selected_config(run), raw, 'dev')
+    baseline = selected_config(run)
+    raw = rpath(baseline, baseline['paths']['raw_dir']) / 'dev.jsonl'
+    check_cache(baseline, raw, 'dev')
     comparison, quote_rules = [], {}
     audit_profile, judge_started = plan[0][0], False
     for name, configs in plan:
@@ -884,7 +783,7 @@ def evaluate_dev(run, mode, model_store, dev_mode='compare', single_profile='def
         if judge_enabled:
             audit_profile = name
             if not judge_started:
-                start_models(mode, model_store, cfg['judge']['model'], run=run, stage='04')
+                start_models(mode, cfg['judge']['model'], run=run, stage='evaluate_dev')
                 judge_started = True
         _, summary = evaluate_all(cfg, raw, 'dev', configs=configs, use_judge=judge_enabled,
                                   results_dir=job / name, log=print_step, progress=Progress(f'DEV evaluation ({name})'))
@@ -908,7 +807,8 @@ def freeze_decision(run, mode):
         raise FileNotFoundError('Run DEV evaluation first.')
     record = json.loads(evaluation.read_text(encoding='utf-8'))
     job = run / 'dev' / record['job']
-    raw = run / 'raw' / 'dev.jsonl'
+    baseline = selected_config(run)
+    raw = rpath(baseline, baseline['paths']['raw_dir']) / 'dev.jsonl'
     evidence = provenance_audit(load_profile(run, record['audit_profile']), raw, 'dev', job / 'provenance',
                                 5 if mode == 'smoke' else 40)
     if mode == 'full' and evidence is None:
@@ -963,7 +863,7 @@ def frozen_run_config(run):
     return cfg
 
 
-def extract_test_baseline(run, mode, model_store, stage='03', *, allow_early=False):
+def extract_test_baseline(run, mode, stage='extract_test', *, allow_early=False):
     prefetch = allow_early and not (run / 'test_selection.json').exists()
     cfg = selected_config(run) if prefetch else frozen_run_config(run)
     prepare_split(run, mode, 'test')
@@ -971,7 +871,7 @@ def extract_test_baseline(run, mode, model_store, stage='03', *, allow_early=Fal
         print_step('Caching raw TEST responses using the selected TRAIN extractor. TEST evaluation requires freeze.')
     else:
         assert_test_frozen(cfg)
-    raw = run / 'raw' / 'test.jsonl'
+    raw = rpath(cfg, cfg['paths']['raw_dir']) / 'test.jsonl'
     docs = load_split(rpath(cfg, cfg['paths']['test']))
     records = load_raw(raw) if raw.exists() else {}
     needs_extraction = not (run / 'test' / 'inputs.json').exists() and (
@@ -980,18 +880,21 @@ def extract_test_baseline(run, mode, model_store, stage='03', *, allow_early=Fal
     if needs_extraction:
         if records and any(r['fingerprint'] != fingerprint(cfg, load_schema(cfg), 'test') for r in records.values()):
             raise ValueError(f'TEST cache {raw} belongs to a different experiment.')
-        start_models(mode, model_store, cfg['extractor']['model'], run=run,
+        start_models(mode, cfg['extractor']['model'], run=run,
                      stage='test_prefetch' if prefetch else stage)
         run_extract(cfg, 'test', None, 0, raw, log=print_step, progress=Progress('TEST extraction'),
                     allow_unfrozen_test=prefetch)
-    validate_test_raw(cfg, load_raw(raw), load_schema(cfg), docs)
+    records = load_raw(raw)
+    validate_test_raw(cfg, records, load_schema(cfg), docs)
+    if not needs_extraction and not raw.with_suffix('.triples.jsonl').is_file():
+        export_triples(raw, records)
     if not needs_extraction:
         Progress('TEST extraction')(len(docs), len(docs), len(docs))
     return cfg, raw
 
 
-def test_setup(run, mode, model_store, archive=None, *, allow_generation=True):
-    output = run / ('historical_test' if archive else 'test')
+def test_setup(run, mode, archive=None, *, allow_generation=True):
+    output = run / 'test'
     output.mkdir(parents=True, exist_ok=True)
     sample = output / 'annotation'
     if archive:
@@ -999,7 +902,7 @@ def test_setup(run, mode, model_store, archive=None, *, allow_generation=True):
             raise ValueError('Use full mode to replay the historical package.')
         if (archive / 'test_selection.json').is_file():
             cfg = frozen_run_config(archive)
-            raw = archive / 'raw/test.jsonl'
+            raw = rpath(cfg, cfg['paths']['raw_dir']) / 'test.jsonl'
             original = archive / 'test/annotation'
             original_review = archive / 'test/provenance'
         else:
@@ -1018,19 +921,19 @@ def test_setup(run, mode, model_store, archive=None, *, allow_generation=True):
         Progress('TEST extraction')(len(docs), len(docs), len(docs))
     elif not allow_generation:
         cfg = frozen_run_config(run)
-        raw = run / 'raw/test.jsonl'
+        raw = rpath(cfg, cfg['paths']['raw_dir']) / 'test.jsonl'
         assert_test_frozen(cfg)
         check_cache(cfg, raw, 'test')
         cfg['_judge_cache_only'] = True
     else:
-        cfg, raw = extract_test_baseline(run, mode, model_store, stage='05')
+        cfg, raw = extract_test_baseline(run, mode, stage='evaluate_test')
     if cfg['judge']['enabled'] and not cfg.get('_judge_cache_only'):
-        start_models(mode, model_store, cfg['judge']['model'], run=run, stage='05')
+        start_models(mode, cfg['judge']['model'], run=run, stage='evaluate_test')
     cfg['paths']['results_dir'] = str(output / 'results')
     return cfg, raw, sample, output
 
 
-def evaluate_test(cfg, raw, sample, output):
+def evaluate_test(cfg, raw, sample, output, *, prepare_reviews=True):
     freeze = rpath(cfg, cfg['paths']['test_freeze'])
     inputs = dict(test_cache_sha256=hashlib.sha256(raw.read_bytes()).hexdigest(),
                   freeze_sha256=hashlib.sha256(freeze.read_bytes()).hexdigest())
@@ -1039,6 +942,8 @@ def evaluate_test(cfg, raw, sample, output):
     evaluate_all(cfg, raw, 'test', results_dir=results, log=print_step,
                  progress=Progress('TEST evaluation'))
     write_diagnostics(cfg, raw, results)
+    if not prepare_reviews:
+        return
     if not any((sample / name).exists() for name in ('key.json', 'annotator1.csv', 'annotator2.csv')):
         sample_proposal_annotation(cfg, raw, out_dir=sample, log=print_step,
                                    progress=Progress('TEST annotation sample'))
@@ -1058,16 +963,25 @@ def score_test(cfg, sample, output):
                 return None
     rows = score_proposal_annotation(cfg, sample, labels[0], labels[1], log=print_step)
     import matplotlib.pyplot as plt
-    offsets = {'raw': (-44, 7), 'C': (-30, 3), 'C+S': (7, -12), 'C+S+P': (7, 3)}
+    offsets = {'raw': (-44, 7), 'C': (-30, 3), 'C+S': (8, 8), 'C+S+P': (7, 3)}
     fig, ax = plt.subplots(figsize=(8, 4.5), layout='constrained')
+    points = []
+    upper = 0.0
     for row in rows:
-        if row['precision'] is None or row['precision'] != row['precision']:
+        if not math.isfinite(row['precision']) or not math.isfinite(row['sample_retention_vs_raw']):
             continue
         x, y = row['sample_retention_vs_raw'] * 100, row['precision'] * 100
+        points.append((x, y))
+        upper = max(upper, row['wilson_hi'] * 100)
         ax.errorbar(x, y, yerr=[[y - row['wilson_lo'] * 100], [row['wilson_hi'] * 100 - y]],
-                    fmt='o', color='#175E77', capsize=4)
+                    fmt='o', color='#175E77', capsize=4, zorder=3)
         ax.annotate(row['config'], (x, y), textcoords='offset points', xytext=offsets[row['config']])
-    ax.set(xlim=(-4, 107), ylim=(0, 105), xlabel='Raw-sample retention (%)',
+    frontier = [point for point in sorted(set(points))
+                if not any(x >= point[0] and y >= point[1] and (x, y) != point for x, y in points)]
+    if len(frontier) > 1:
+        ax.plot(*zip(*frontier), '--', color='#525866', label='Frontier of point estimates')
+        ax.legend(loc='upper right', frameon=False)
+    ax.set(xlim=(-4, 107), ylim=(0, min(105, max(30, upper + 6))), xlabel='Raw-sample retention (%)',
            ylabel='Manual precision (%)', title=f"TEST precision and retention ({rows[0]['provenance_mode']})")
     ax.grid(axis='y', alpha=0.25)
     figure = output / 'results' / 'precision_retention.png'
@@ -1089,8 +1003,8 @@ def score_outputs(cfg, raw, sample, output):
 
 def evidence_manifest(cfg, raw, sample, output):
     inputs = [Path(cfg['_config_file']), rpath(cfg, cfg['paths']['schema']),
-              rpath(cfg, cfg['paths']['test_freeze']), rpath(cfg, cfg['extractor']['prompt_file']),
-              rpath(cfg, cfg['judge']['prompt_file']), raw, rpath(cfg, cfg['paths']['test'])]
+              rpath(cfg, cfg['paths']['test_freeze']), raw, rpath(cfg, cfg['paths']['test'])]
+    inputs.extend(rpath(cfg, cfg[role][field]) for role, field, _ in PROMPT_SNAPSHOTS if field in cfg[role])
     run = output.parent
     companion_inputs = (run / 'run_lock.json', run / 'settings.json', run / 'test_selection.json',
                         Path(cfg['_root']) / 'dev_decision.json', rpath(cfg, cfg['paths']['judge_cache']))

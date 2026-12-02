@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads Re-DocRED (MIT-licensed repo; text derived from Wikipedia, CC BY-SA) at a PINNED commit
-# and verifies checksums. The data is not redistributed in this repo (see .gitignore).
+# and verifies checksums. The workflow replay bundles a pinned TEST snapshot.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 COMMIT=ccfb54f5ddf5836027c87badda10f6dfc56efaac

@@ -50,7 +50,7 @@ def main(argv=None):
     sp.add_argument("--labels2", default="annotation/proposal_test/annotator2.csv")
     sp.add_argument("--sample-dir", default="annotation/proposal_test")
     from .workflow_cli import add_arguments, run_workflow
-    workflow = sub.add_parser("workflow", help="run the same stages as the five Colab notebooks")
+    workflow = sub.add_parser("workflow", help="run the experiment stages")
     add_arguments(workflow)
     a = ap.parse_args(argv)
     if a.cmd == "workflow":

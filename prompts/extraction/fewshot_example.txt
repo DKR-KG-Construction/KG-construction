@@ -1,0 +1,4 @@
+Example passage
+{passage}
+Illustrated output
+{output}

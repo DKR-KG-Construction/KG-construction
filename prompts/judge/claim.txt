@@ -1,0 +1,10 @@
+Context:
+{context}
+
+Claim:
+- head: {head}
+- relation: {relation_id} ({relation_name}): {relation_description}
+- tail: {tail}
+
+Quote cited by the extractor:
+"{quote}"

@@ -4,6 +4,7 @@ import csv
 import json
 import math
 import pathlib
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -13,19 +14,19 @@ from kgrepair import workflow, workflow_cli
 from kgrepair.__main__ import main
 from kgrepair.annotate import (sample_annotation, sample_proposal_annotation, score_annotation,
                                score_proposal_annotation)
-from kgrepair.config import load_config
+from kgrepair.config import load_config, rpath
 from kgrepair.evaluate import COUNT_KEYS, aggregate, evaluate_all, sample_docs
 from kgrepair.extract import attach_ids, load_raw, parse_extraction, run_extract
 from kgrepair.freeze import assert_test_frozen, freeze_test_configuration
 from kgrepair.matching import match_names
 from kgrepair.llm import MockBackend
+from kgrepair.layout import run_data, training_raw
 from kgrepair.report import pilot_report
 from kgrepair.repair import canonicalize, find_quote, provenance_rule, schema_check
 from kgrepair.judge import Judge
 from kgrepair.schema import build_schema, save_schema
 from kgrepair.stats import cohen_kappa, wilson
 from kgrepair.textutil import norm_alnum, norm_tokens
-from kgrepair.workflow import build_settings
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -34,9 +35,9 @@ def test_context_prompt_changes_only_extractor_instructions():
     base = load_config(ROOT / 'config.yaml')
     prompt_file = base['extractor']['prompt_file']
     extractor_prompt = (ROOT / prompt_file).read_text(encoding='utf-8')
-    judge_prompt = (ROOT / base['judge']['prompt_file']).read_text(encoding='utf-8')
-    baseline = build_settings(base, extractor_prompt, judge_prompt, 'baseline', [12], 25, {})
-    context = build_settings(base, extractor_prompt, judge_prompt, 'context', [12], 25, {})
+    args = SimpleNamespace(config=ROOT / 'config.yaml', relation_counts=[12], train_docs=25)
+    settings = workflow_cli.build_run_settings(args, ('baseline', 'context'))
+    baseline, context = settings['baseline'], settings['context']
 
     assert context['prompt_variant'] == 'context'
     assert baseline['prompts'][prompt_file] == extractor_prompt
@@ -51,11 +52,12 @@ def test_context_prompt_changes_only_extractor_instructions():
 
 
 def test_test_cache_generated_before_freeze_is_reused_after_freeze(tmp_path, monkeypatch):
-    run = tmp_path / 'smoke'
+    home = tmp_path / 'outputs' / 'experiment'
+    run = home / 'smoke'
 
     def cli(stage, *flags):
         return main(['--config', str(ROOT / 'config.yaml'), 'workflow', '--mode', 'smoke',
-                     '--run-dir', str(tmp_path), '--stage', stage, *flags])
+                     '--run-dir', str(home), '--stage', stage, *flags])
 
     _, pins, data_release = workflow_cli.project_release()
     with patch.dict(workflow.__dict__):
@@ -66,8 +68,15 @@ def test_test_cache_generated_before_freeze_is_reused_after_freeze(tmp_path, mon
             cli('train')
         lock = (run / 'run_lock.json').read_bytes()
         assert cli('extract', '--split', 'test') == 0
-        cache = run / 'raw/test.jsonl'
+        cache = run_data(run) / 'raw/test.jsonl'
+        assert cache == tmp_path / 'data/runs/experiment/smoke/raw/test.jsonl'
+        cfg = workflow.selected_config(run)
+        assert rpath(cfg, cfg['paths']['raw_dir']) == cache.parent
         assert len(load_raw(cache)) == 10
+        assert not (run / 'raw').exists()
+        graphs = [json.loads(line) for line in (cache.parent / 'test.triples.jsonl').read_text(encoding='utf-8').splitlines()]
+        assert [graph['doc_id'] for graph in graphs] == list(range(10))
+        assert any(graph['triples'] for graph in graphs)
         before = cache.read_bytes()
         assert (run / 'run_lock.json').read_bytes() == lock
         assert not (run / 'test_selection.json').exists()
@@ -82,6 +91,9 @@ def test_test_cache_generated_before_freeze_is_reused_after_freeze(tmp_path, mon
         workflow.fill_smoke_labels(workflow.selected_config(run), review / 'annotation', review)
         assert cli('freeze') == 0
         assert (run / 'test_selection.json').exists()
+        profile = run / 'train/profiles/default'
+        manifest = json.loads((profile / 'test_freeze.json').read_text(encoding='utf-8'))
+        assert manifest['files']['judge_claim_prompt']['sha256'] == workflow.sha256_file(profile / 'judge_claim.txt')
         with patch('kgrepair.workflow.run_extract') as generation:
             assert cli('evaluate', '--split', 'test') == 0
             generation.assert_not_called()
@@ -113,8 +125,8 @@ def test_train_prompt_comparison_reuses_legacy_cache_and_scores_raw_audit(tmp_pa
               patch('kgrepair.extract.make_backend', TestBackend),
               patch('kgrepair.prompt_audit.review_citations')):
             assert main(args) == 0
-        legacy = [baseline / 'run_lock.json',
-                  *(tmp_path / prompt / 'full/train/top_1/train.jsonl' for prompt in ('baseline', 'compact', 'context'))]
+        previous_runs = [tmp_path / prompt / 'full' for prompt in ('baseline', 'compact', 'context')]
+        legacy = [baseline / 'run_lock.json', *(training_raw(run, run / 'train/top_1') for run in previous_runs)]
         before = [path.read_bytes() for path in legacy]
         backend_calls.clear()
         with (patch.object(workflow_cli, 'project_release', return_value=(source_id, pins, release)),
@@ -180,11 +192,12 @@ def test_tuning_uses_shared_disjoint_samples_and_scores_blinded_reviews(tmp_path
         size = json.loads((root / 'schemas/selection.json').read_text(encoding='utf-8'))['selected_schema_size']
         schema_report = root / 'schemas'
         prompt_report = root / 'prompts' / f'top_{size}'
-        grouped = root / 'candidates' / f'top_{size}' / 'evidence_grouped' / 'smoke/train' / f'top_{size}'
+        grouped_run = root / 'candidates' / f'top_{size}' / 'evidence_grouped' / 'smoke'
+        grouped = grouped_run / 'train' / f'top_{size}'
         groups = json.loads((grouped / 'relation_groups.json').read_text(encoding='utf-8'))
         assert len(groups) == 2
         assert len(set(groups[0]) | set(groups[1])) == size == sum(map(len, groups))
-        raw = load_raw(grouped / 'tuning_raw.jsonl')
+        raw = load_raw(training_raw(grouped_run, grouped, 'tuning_raw.jsonl'))
         assert set(raw) == {i for ids in blocks.values() for i in ids}
         assert all(len(row['groups']) == 2 for row in raw.values())
 

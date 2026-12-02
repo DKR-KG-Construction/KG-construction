@@ -1,0 +1,106 @@
+[
+  {
+    "doc_id": 1300,
+    "sentence_ids": [
+      0
+    ],
+    "entities": [
+      [
+        "Sanford",
+        "LOC"
+      ],
+      [
+        "York County",
+        "LOC"
+      ],
+      [
+        "United States",
+        "LOC"
+      ]
+    ],
+    "triples": [
+      [
+        1,
+        "P131",
+        2,
+        [
+          0
+        ]
+      ],
+      [
+        1,
+        "P17",
+        3,
+        [
+          0
+        ]
+      ]
+    ]
+  },
+  {
+    "doc_id": 1342,
+    "sentence_ids": [
+      6
+    ],
+    "entities": [
+      [
+        "Jeffery",
+        "PER"
+      ],
+      [
+        "U.S.",
+        "LOC"
+      ],
+      [
+        "Sweden",
+        "LOC"
+      ]
+    ],
+    "triples": [
+      [
+        1,
+        "P27",
+        2,
+        [
+          0
+        ]
+      ],
+      [
+        1,
+        "P27",
+        3,
+        [
+          0
+        ]
+      ]
+    ]
+  },
+  {
+    "doc_id": 94,
+    "sentence_ids": [
+      0,
+      1
+    ],
+    "entities": [
+      [
+        "Sorry I 'm Late",
+        "MISC"
+      ],
+      [
+        "27 May 2014",
+        "TIME"
+      ]
+    ],
+    "triples": [
+      [
+        1,
+        "P577",
+        2,
+        [
+          1,
+          0
+        ]
+      ]
+    ]
+  }
+]

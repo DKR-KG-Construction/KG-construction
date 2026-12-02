@@ -1,0 +1,2 @@
+{{BASELINE}}
+Keep the JSON concise. Merge repeated mentions and omit unsupported or ambiguous claims.

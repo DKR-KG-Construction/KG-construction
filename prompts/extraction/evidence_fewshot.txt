@@ -1,0 +1,5 @@
+{{EVIDENCE}}
+
+These TRAIN excerpts illustrate selected claims. Extract all supported allowed facts from the actual input. Sentence IDs are local to each passage.
+
+{{EXAMPLES}}

@@ -18,6 +18,10 @@ class Judge:
         self.cache_only = cfg.get('_judge_cache_only', False)
         self.backend = None if self.cache_only else make_backend(self.jcfg)
         self.system = rpath(cfg, self.jcfg["prompt_file"]).read_text(encoding="utf-8")
+        claim_file = self.jcfg.get("claim_prompt_file")
+        claim_path = (rpath(cfg, claim_file) if claim_file else
+                      pathlib.Path(__file__).resolve().parents[2] / "prompts/judge/claim.txt")
+        self.claim_template = claim_path.read_text(encoding="utf-8")
         self.path = pathlib.Path(rpath(cfg, cfg["paths"]["judge_cache"]))
         if not self.cache_only:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,9 +49,11 @@ class Judge:
         rel = triple["relation"]
         spec = self.schema["relations"].get(rel, {"name": rel, "description": ""})
         ctx = self._context(doc, triple.get("sent_id"), quote_sent)
-        user = (f"Context:\n{ctx}\n\nClaim:\n- head: {head_names[0] if head_names else ''}\n"
-                f"- relation: {rel} ({spec['name']}): {spec['description']}\n"
-                f"- tail: {tail_names[0] if tail_names else ''}\n\nQuote cited by the extractor:\n\"{triple['quote']}\"")
+        user = self.claim_template.format(
+            context=ctx, head=head_names[0] if head_names else '',
+            relation_id=rel, relation_name=spec['name'], relation_description=spec['description'],
+            tail=tail_names[0] if tail_names else '', quote=triple['quote'],
+        )
         cache_settings = {k: self.jcfg.get(k) for k in ('backend','model','host','temperature','seed','max_tokens','num_ctx','context_sentences','on_error')}
         key = hashlib.sha256(json.dumps([cache_settings, self.system, user], sort_keys=True).encode()).hexdigest()
         if key in self.cache:

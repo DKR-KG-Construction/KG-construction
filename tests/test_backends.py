@@ -89,12 +89,12 @@ def test_ollama_smoke_rechecks_extraction_on_each_attempt(tmp_path, monkeypatch)
 
     monkeypatch.setattr('kgrepair.llm.requests.post', post)
     run = tmp_path / 'smoke'
-    artifacts = workflow.ollama_smoke(run, tmp_path / 'models')
+    artifacts = workflow.ollama_smoke(run)
     assert len(requests) == 3 and 'Person0' in requests[0]
     assert (artifacts / 'raw_metrics.csv').is_file()
 
     response = {'entities': [], 'triples': []}
     with pytest.raises(RuntimeError, match='at least one expected fact'):
-        workflow.ollama_smoke(run, tmp_path / 'models')
+        workflow.ollama_smoke(run)
     assert len(requests) == 6
-    assert len(list((run / 'ollama_smoke').glob('*/train.jsonl'))) == 2
+    assert len(list((workflow.run_data(run) / 'raw/ollama_smoke').glob('*/train.jsonl'))) == 2

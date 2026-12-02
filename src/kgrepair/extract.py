@@ -3,6 +3,7 @@ import hashlib
 import json
 import pathlib
 import re
+import tempfile
 import time
 
 from .config import rpath
@@ -185,6 +186,28 @@ def load_raw(path):
     return out
 
 
+def export_triples(raw_path, records=None):
+    """Write one directly readable graph record per document beside the response cache."""
+    raw_path = pathlib.Path(raw_path)
+    if records is None:
+        records = load_raw(raw_path)
+    target = raw_path.with_suffix('.triples.jsonl')
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        staged = pathlib.Path(directory) / target.name
+        with staged.open('w', encoding='utf-8', newline='\n') as stream:
+            for doc_id, record in sorted(records.items()):
+                graph = record['parsed']
+                row = {
+                    'doc_id': doc_id, 'title': record.get('title'), 'split': record['split'],
+                    'parse_status': ('failed' if graph is None else
+                                     'recovered' if record.get('parse_error') else 'normal'),
+                    **(graph if graph is not None else {'entities': [], 'triples': []}),
+                }
+                stream.write(json.dumps(row, ensure_ascii=False) + '\n')
+        staged.replace(target)
+    return target
+
+
 def validate_test_raw(cfg, raw, schema, docs):
     """Prevent evaluation of an incomplete or foreign extraction as the frozen TEST run."""
     expected = fingerprint(cfg, schema, 'test')
@@ -305,3 +328,4 @@ def run_extract(cfg, split, n, start, out_path, log=print, *, progress=None, all
             elif k % 10 == 0 or k == len(todo):
                 el = time.time() - t0
                 log(f"  {k}/{len(todo)} done, {el:.0f}s elapsed, ~{el / k * (len(todo) - k):.0f}s left")
+    export_triples(out_path)
