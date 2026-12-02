@@ -184,3 +184,9 @@ under `full/test/`, then run:
 See the [results and limitations](results/README.md) for the comparison with
 the raw baseline, the precision–retention frontier and the analysis of
 recovered responses.
+
+## Earlier evaluation
+
+The earlier TEST evaluation used a different extraction and sampling protocol.
+Its report, code and evidence are available together at the original commit.
+[Earlier evaluation at `99bb84f`](https://github.com/DKR-KG-Construction/KG-construction/tree/99bb84f7a1b96192168dea2c0ba2b706b660d533)

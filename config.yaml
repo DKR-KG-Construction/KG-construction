@@ -46,7 +46,8 @@ judge:
   timeout_s: 300
   retries: 2
   prompt_file: prompts/judge/system.txt
-  claim_prompt_file: prompts/judge/claim.txt
+  claim_prompt_file: prompts/judge/grounded_claim.txt
+  grounded_context: true      # locate the full quote span for new semantic-judge runs
   context_sentences: 1         # sentences before/after the cited one shown to the judge
   on_error: reject             # reject | accept  (what to do if the judge output is unusable)
 

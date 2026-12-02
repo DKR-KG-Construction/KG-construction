@@ -38,7 +38,7 @@ class OllamaBackend:
         r = requests.post(f"{self.host}/api/chat", json=payload, timeout=c.get("timeout_s", 600))
         r.raise_for_status()
         j = r.json()
-        return {"text": j["message"]["content"],
+        return {"text": j["message"]["content"], "finish_reason": j.get("done_reason"),
                 "usage": {"prompt_tokens": j.get("prompt_eval_count"),
                           "completion_tokens": j.get("eval_count")},
                 "latency": time.time() - t0}
@@ -70,6 +70,7 @@ class OpenAICompatBackend:
         j = r.json()
         u = j.get("usage") or {}
         return {"text": j["choices"][0]["message"]["content"],
+                "finish_reason": j["choices"][0].get("finish_reason"),
                 "usage": {"prompt_tokens": u.get("prompt_tokens"),
                           "completion_tokens": u.get("completion_tokens")},
                 "latency": time.time() - t0}

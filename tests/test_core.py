@@ -24,7 +24,7 @@ from kgrepair.layout import run_data, training_raw
 from kgrepair.report import pilot_report
 from kgrepair.repair import canonicalize, find_quote, provenance_rule, schema_check
 from kgrepair.judge import Judge
-from kgrepair.schema import build_schema, save_schema
+from kgrepair.schema import build_schema, load_schema, save_schema
 from kgrepair.stats import cohen_kappa, wilson
 from kgrepair.textutil import norm_alnum, norm_tokens
 
@@ -602,7 +602,6 @@ def test_retention_includes_uncertain_items(cfg, tmp_path):
 
 def test_test_raw_requires_complete_frozen_extraction(cfg):
     from kgrepair.extract import validate_test_raw, fingerprint
-    from kgrepair.schema import load_schema
     schema = load_schema(cfg)
     records = {i: {"split": "test", "fingerprint": fingerprint(cfg, schema, "test")} for i in range(30)}
     validate_test_raw(cfg, records, schema, list(range(30)))
@@ -628,13 +627,43 @@ def test_f1_is_zero_when_gold_has_facts_but_no_predictions_match(edges):
 
 @pytest.mark.parametrize("value", ["false", 0, None])
 def test_judge_rejects_non_boolean_support(cfg, value):
-    from kgrepair.schema import load_schema
     judge = Judge(cfg, load_schema(cfg))
     judge.backend.generate = lambda *args, **kwargs: {
         "text": json.dumps({"supported": value, "reason": "bad"}), "usage": {}}
     ok, reason = judge.check(make_doc(0), {"relation": "P19", "sent_id": 0,
                              "quote": "born in London", "raw_id": "0:0"}, ["Ada"], ["London"])
     assert not ok and reason.startswith("judge_error")
+
+
+def test_grounded_judge_request_locates_full_quote_and_includes_aliases(cfg):
+    cfg["judge"].update(grounded_context=True, context_sentences=0,
+                        claim_prompt_file=str(ROOT / "prompts/judge/grounded_claim.txt"))
+    judge = Judge(cfg, load_schema(cfg))
+    doc = {"sents": [["Unrelated", "sentence"], ["Ada", "was", "born"], ["in", "London"]]}
+    triple = {"relation": "P19", "sent_id": 0, "quote": "Ada was born in London"}
+    key, request, context = judge.request(doc, triple, ["Ada", "Ada Lovelace"], ["London"])
+    assert context == "[1] Ada was born\n[2] in London"
+    assert "Ada Lovelace" in request
+    assert key != judge.request(doc, triple, ["Ada"], ["London"])[0]
+
+
+def test_judge_logs_truncation_and_retries_on_next_check(cfg):
+    cfg["judge"]["retries"] = 0
+    judge = Judge(cfg, load_schema(cfg))
+    good = {"text": '{"supported":true,"reason":"yes"}'}
+    replies = iter([dict(good, finish_reason="length"), good])
+    judge.backend.generate = lambda *args, **kwargs: next(replies)
+    triple = {"relation": "P19", "sent_id": 0, "quote": "born in London", "raw_id": "0:0"}
+    params = (make_doc(0), triple, ["Ada"], ["London"])
+
+    ok, reason = judge.check(*params)
+    assert not ok and "truncated" in reason
+    error = json.loads(judge.path.with_suffix(".errors.jsonl").read_text(encoding="utf-8"))
+    assert error["attempts"][0]["response"]["finish_reason"] == "length"
+    assert not judge.path.exists()
+    assert judge.check(*params) == (True, "yes")
+    assert judge.check(*params) == (True, "yes")
+    assert judge.calls == 2
 
 
 def test_freeze_rejects_changed_annotation_policy(cfg):

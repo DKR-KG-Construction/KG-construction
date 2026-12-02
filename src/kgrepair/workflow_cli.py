@@ -17,6 +17,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 # These releases use the same extractor fingerprints, dataset pins and evaluation rules.
 RESUMABLE_SOURCES = (
     'b28f5c1724ae525a0446bc4856c7d1568d5471c881b5ed385bb0fcf6b9766502',  # frozen final evidence
+    '9f95102c4fc9b4ff2ab7a87bd173f336a1b4d71fc88396720e3ad709eed94a6c',  # a380a9e final workflow
     '21a2e52aa8970c73daf355b1b2652a3729c93b0f400c165f983291355eefed3b',  # e706f5b five-block tuning
     'b821945a32909cbcc34a1a20a25d27e55dd52e9aadf7c179e5ed590b746bc482',  # 42074a3 raw TRAIN citation audit
     '530a83ad9166895498e67be0619eafa8e7ee9962ec06fe1d9224769772f8b289',  # a90b6b6 raw TEST extraction
