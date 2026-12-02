@@ -1,5 +1,0 @@
-quote_exists,claimed_sentence_matches,cross_sentence,quote_rule_pass,rule_decision,sources
-False,False,False,False,quote_not_found,1730
-True,False,False,True,pass,1733
-True,False,True,True,pass,176
-True,True,False,True,pass,6148

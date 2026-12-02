@@ -130,7 +130,7 @@ def _balanced_stage_sample(candidates, n, seeds, rng):
 
 
 def sample_proposal_annotation(cfg, raw_path, split="test", log=print, n_per_stage=None,
-                               overlap_frac=None, use_judge=True, out_dir=None):
+                               overlap_frac=None, use_judge=True, out_dir=None, *, progress=None):
     """Create the proposal's stage-balanced manual sample from five seeded 200-doc test runs."""
     if split != "test":
         raise ValueError("the proposal's final manual annotation sample must use the held-out test split")
@@ -165,7 +165,9 @@ def sample_proposal_annotation(cfg, raw_path, split="test", log=print, n_per_sta
     judge = Judge(cfg, schema) if use_judge and cfg["judge"].get("enabled", True) else None
     triples_by_doc, stage_pools, kept_by_doc = {}, {name: {} for name in MAIN}, {}
     edge_counts_by_seed = {seed: {name: 0 for name in MAIN} for seed in seeds}
-    for doc_id in sorted(seeds_by_doc):
+    if progress:
+        progress(0, len(seeds_by_doc))
+    for index, doc_id in enumerate(sorted(seeds_by_doc), 1):
         doc, rec = docs[doc_id], raw[doc_id]
         run = DocRun(doc, rec["parsed"], schema, cfg, judge)
         triples_by_doc[doc_id] = {t["raw_id"]: t for t in run.triples}
@@ -196,6 +198,8 @@ def sample_proposal_annotation(cfg, raw_path, split="test", log=print, n_per_sta
                     triple = triples_by_doc[doc_id].get(rid)
                     if triple and triple.get("quote"):
                         candidate["quotes"].append((triple.get("quote", ""), triple.get("sent_id")))
+        if progress:
+            progress(index, len(seeds_by_doc))
 
     rng = random.Random(cfg["annotation"]["seed"])
     stage_samples = {

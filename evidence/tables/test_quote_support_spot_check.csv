@@ -1,2 +1,0 @@
-scope,sampling_seed,pool,items,quote_exists,quote_exists_rate,quote_support_reviewer,quote_support_yes,quote_support_no,quote_support_uncertain,quote_support_determinate,quote_support_rate,quote_support_wilson_lo,quote_support_wilson_hi,document_support_source,document_support_yes,document_support_no,document_support_uncertain,document_support_determinate,document_support_rate
-proposal_test_cs_quote_only_spot_check,412,100,20,20,1.0,Codex source audit,3,16,1,19,0.15789473684210525,0.055203710399278266,0.3756592764317668,saved human-verified proposal labels,7,13,0,20,0.35

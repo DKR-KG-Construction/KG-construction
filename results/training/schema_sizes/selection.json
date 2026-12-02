@@ -1,0 +1,5 @@
+{
+  "selected_schema_size": 10,
+  "best_overall_schema_size": 10,
+  "rule": "Highest pooled raw F1 in the proposal range; smaller schema breaks ties."
+}

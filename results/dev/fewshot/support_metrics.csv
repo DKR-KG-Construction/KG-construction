@@ -1,0 +1,2 @@
+﻿filter,sample_size,determinate,uncertain,tp,fp,fn,tn,retention,support_precision,support_recall,fact_precision,judge_errors
+quote_exists,40,40,0,9,31,0,0,1.0,0.225,1.0,0.275,0

@@ -49,7 +49,8 @@ class DocRun:
         ok, reason, qs = provenance_rule(t, self.sent_norms, self.doc_norm, self.cfg.get("p", {}), hn, tn)
         if ok and self.judge is not None:
             ok, reason = self.judge.check(self.doc, t, hn, tn, qs)
-            self._p_details[rid] = reason
+            if not ok:
+                self._p_details[rid] = reason
             reason = None if ok else ("judge_unsupported" if not str(reason).startswith("judge_error")
                                       else "judge_error")
         self._p[rid] = (ok, reason)
@@ -79,8 +80,10 @@ class DocRun:
                     ok, reason = self.p_ok(by_id[rid])
                     (ok_src if ok else bad).append((rid, reason))
                 for rid, reason in bad:
-                    rejected.append({"stage": "P", "reason": reason, "raw_ids": [rid],
-                                     "detail": self._p_details.get(rid, reason)})
+                    rejection = {"stage": "P", "reason": reason, "raw_ids": [rid]}
+                    if rid in self._p_details:
+                        rejection["detail"] = self._p_details[rid]
+                    rejected.append(rejection)
                 if ok_src:
                     edges[k]["src"] = [r for r, _ in ok_src]
                 else:

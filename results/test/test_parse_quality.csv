@@ -1,0 +1,4 @@
+﻿parse_status,documents,document_share,raw_triples,gold_triples,at_output_cap,mean_latency_s,p50_latency_s,p90_latency_s,raw_edges,raw_gold_matches,raw_recall
+normal,495,0.99,3504,10713,0,13.0943416792937,12.255868911743164,19.0852331161499,3398,178,0.016615327172594046
+recovered,5,0.01,862,129,5,143.43790526390075,147.78407454490662,153.05817131996156,36,3,0.023255813953488372
+failed,0,0.0,0,0,0,,,,0,0,

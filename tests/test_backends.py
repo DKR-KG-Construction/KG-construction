@@ -3,9 +3,12 @@ This does NOT test any model; it only proves the client code talks to Ollama / O
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from kgrepair import workflow
 from kgrepair.llm import BackendError, OllamaBackend, OpenAICompatBackend, make_backend
 
 SEEN = {}
@@ -62,3 +65,36 @@ def test_openai_compat_request_and_parse(server, monkeypatch):
 def test_placeholder_model_is_rejected():
     with pytest.raises(BackendError):
         make_backend({"backend": "ollama", "model": "CHANGE_ME", "host": "http://x"})
+
+
+def test_ollama_smoke_rechecks_extraction_on_each_attempt(tmp_path, monkeypatch):
+    monkeypatch.setattr(workflow, 'start_models', lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflow, 'REPO', Path(__file__).resolve().parents[1])
+    success = {
+        'entities': [{'id': 'h', 'name': 'Person0', 'type': 'PER', 'mentions': ['Person0']},
+                     {'id': 't', 'name': 'City0', 'type': 'LOC', 'mentions': ['City0']}],
+        'triples': [{'head': 'h', 'relation': 'P19', 'tail': 't', 'sent_id': 0,
+                     'quote': 'Person0 was born in City0'}],
+    }
+    response = success
+    requests = []
+
+    def post(url, **kwargs):
+        payload = kwargs['json']
+        assert url.endswith('/api/chat')
+        assert payload['model'] == 'qwen2.5:3b'
+        requests.append(payload['messages'][-1]['content'])
+        return SimpleNamespace(raise_for_status=lambda: None,
+                               json=lambda: {'message': {'content': json.dumps(response)}})
+
+    monkeypatch.setattr('kgrepair.llm.requests.post', post)
+    run = tmp_path / 'smoke'
+    artifacts = workflow.ollama_smoke(run)
+    assert len(requests) == 3 and 'Person0' in requests[0]
+    assert (artifacts / 'raw_metrics.csv').is_file()
+
+    response = {'entities': [], 'triples': []}
+    with pytest.raises(RuntimeError, match='at least one expected fact'):
+        workflow.ollama_smoke(run)
+    assert len(requests) == 6
+    assert len(list((workflow.run_data(run) / 'raw/ollama_smoke').glob('*/train.jsonl'))) == 2

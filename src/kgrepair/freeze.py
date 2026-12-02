@@ -14,9 +14,10 @@ def _relative_to_root(root, path):
     root = pathlib.Path(root).resolve()
     path = pathlib.Path(path).resolve()
     try:
-        return path.relative_to(root)
-    except ValueError:
         return pathlib.Path(os.path.relpath(path, root))
+    except ValueError:
+        # Windows cannot express a path on another drive relative to the project root.
+        return path
 
 
 def _sha256(path):
@@ -34,6 +35,8 @@ def freeze_test_configuration(cfg):
         "schema": rpath(cfg, cfg["paths"]["schema"]),
         "test_data": rpath(cfg, cfg["paths"]["test"]),
     }
+    if "claim_prompt_file" in cfg["judge"]:
+        paths["judge_claim_prompt"] = rpath(cfg, cfg["judge"]["claim_prompt_file"])
     missing = [str(path) for path in paths.values() if not path.is_file()]
     if missing:
         raise FileNotFoundError(f"Cannot freeze test setup; missing files: {', '.join(missing)}")
@@ -73,15 +76,16 @@ def assert_test_frozen(cfg):
         'schema': rpath(cfg, cfg['paths']['schema']),
         'test_data': rpath(cfg, cfg['paths']['test']),
     }
-    for name in ("config", "prompt", "schema", "test_data"):
+    if 'claim_prompt_file' in cfg['judge']:
+        active_paths['judge_claim_prompt'] = rpath(cfg, cfg['judge']['claim_prompt_file'])
+    for name, active in active_paths.items():
         if name not in expected:
             raise ValueError(f"{target} is missing the frozen {name} checksum")
         frozen_path = expected[name]["path"].replace('\\', '/')
-        path = pathlib.Path(cfg["_root"]) / frozen_path if not pathlib.Path(frozen_path).is_absolute() else pathlib.Path(frozen_path)
+        path = rpath(cfg, frozen_path)
         if not path.is_file() or _sha256(path) != expected[name]["sha256"]:
             raise ValueError(f"Test setup changed after freeze ({name}); "
                              "review the development results and explicitly freeze again.")
-        active = active_paths[name]
         if not active.is_file() or _sha256(active) != expected[name]['sha256']:
             raise ValueError(f'Active TEST input differs from frozen {name}; explicitly freeze again.')
     if manifest.get("test_extractor_fingerprint") != fingerprint(cfg, load_schema(cfg), "test"):
@@ -98,6 +102,6 @@ def assert_test_frozen(cfg):
     if frozen_annotation != cfg.get('annotation'):
         raise ValueError('Test setting annotation changed after freeze; explicitly freeze again.')
     if 'judge_prompt' in manifest:
-        jp = pathlib.Path(cfg['_root']) / manifest['judge_prompt']['path'].replace('\\', '/')
+        jp = rpath(cfg, manifest['judge_prompt']['path'].replace('\\', '/'))
         if not jp.is_file() or _sha256(jp) != manifest['judge_prompt']['sha256']:
             raise ValueError('Test setup changed after freeze (judge_prompt); explicitly freeze again.')

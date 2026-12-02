@@ -1,0 +1,13 @@
+Context:
+{context}
+
+Claim:
+- head: {head}
+- relation: {relation_id} ({relation_name}): {relation_description}
+- tail: {tail}
+
+Quote cited by the extractor:
+"{quote}"
+Head candidate aliases: {head_aliases}
+Tail candidate aliases: {tail_aliases}
+Aliases are extractor suggestions. Verify identity from the text.

@@ -1,0 +1,2 @@
+﻿profile,provenance_mode,config,n_docs,n_seeds,precision_mean,precision_sd,unique_precision_mean,unique_precision_sd,recall_mean,recall_sd,f1_mean,f1_sd,retention_raw_mean,retention_raw_sd,correct_removed_share_mean,correct_removed_share_sd
+s_relaxed,quote_only,C+S,200,5,0.07440996783527196,0.008231718830653368,0.07376973645409102,0.008047935042104269,0.01661459240489121,0.0023076490339024557,0.027112413287394065,0.0035886104299029447,0.6638805090789658,0.020281962165425525,0.0031746031746031746,0.007098628499999332

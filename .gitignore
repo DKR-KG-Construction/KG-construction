@@ -1,11 +1,13 @@
 data/Re-DocRED/
+data/runs/
+data/replay/
 outputs/
-results/*
-!results/pilot_metrics.csv
+/output_external_run/
+/outputs.zip
 annotation/
 __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+.venv-reproduce/
 _test_config.yaml
-!results/proposal_manual_summary.csv

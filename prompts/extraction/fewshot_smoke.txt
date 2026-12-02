@@ -1,0 +1,6 @@
+{{EVIDENCE}}
+
+Example
+[0] Alex was born in Delta .
+Illustrated output
+{"entities":[{"id":"e1","name":"Alex","type":"PER","mentions":["Alex"]},{"id":"e2","name":"Delta","type":"LOC","mentions":["Delta"]}],"triples":[{"head":"e1","relation":"P19","tail":"e2","evidence_ids":[0]}]}

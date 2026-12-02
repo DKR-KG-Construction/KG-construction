@@ -1,12 +1,13 @@
-"""Step 1: one LLM call per document; raw response saved to JSONL and reused by every repair config."""
+"""Step 1: extract documents once and reuse the saved raw responses for repair."""
 import hashlib
 import json
 import pathlib
 import re
+import tempfile
 import time
 
 from .config import rpath
-from .data import doc_to_prompt_text, load_split
+from .data import doc_to_prompt_text, load_split, sentences
 from .llm import make_backend
 from .schema import entity_types_prompt_block, load_schema, relations_prompt_block
 
@@ -25,15 +26,29 @@ def output_schema(cfg, schema):
     rel = {"type": "string"}
     if ecfg.get("constrain_relation_enum", False):
         rel["enum"] = sorted(schema["relations"])
+    triple = {"head": {"type": "string"}, "relation": rel, "tail": {"type": "string"}}
+    if ecfg.get("evidence_ids"):
+        triple["evidence_ids"] = {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 2}
+    else:
+        triple.update(sent_id={"type": "integer"}, quote={"type": "string"})
     return {"type": "object", "required": ["entities", "triples"], "properties": {
         "entities": {"type": "array", "items": {"type": "object",
                      "required": ["id", "name", "type", "mentions"],
                      "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": etype,
                                     "mentions": {"type": "array", "items": {"type": "string"}}}}},
         "triples": {"type": "array", "items": {"type": "object",
-                    "required": ["head", "relation", "tail", "sent_id", "quote"],
-                    "properties": {"head": {"type": "string"}, "relation": rel, "tail": {"type": "string"},
-                                   "sent_id": {"type": "integer"}, "quote": {"type": "string"}}}}}}
+                    "required": list(triple), "properties": triple}}}}
+
+
+def relation_groups(cfg, schema):
+    """Partition the active ranked schema into balanced, disjoint groups."""
+    count = cfg["extractor"].get("relation_groups", 1)
+    if type(count) is int and count == 1:
+        return [schema]
+    if type(count) is not int or not 1 <= count <= len(schema["relations"]):
+        raise ValueError("relation_groups must be between 1 and the number of schema relations.")
+    relations = list(schema["relations"].items())
+    return [dict(schema, relations=dict(relations[i::count])) for i in range(count)]
 
 
 def fingerprint(cfg, schema, split=None):
@@ -42,6 +57,8 @@ def fingerprint(cfg, schema, split=None):
         "backend", "host", "model", "temperature", "seed", "max_tokens", "num_ctx",
         "constrain_relation_enum", "constrain_entity_types",
     )}
+    if ecfg.get("relation_groups", 1) != 1:
+        settings["relation_groups"] = [list(group["relations"]) for group in relation_groups(cfg, schema)]
     blob = json.dumps({"split": split, "prompt": build_system_prompt(cfg, schema), "schema": output_schema(cfg, schema),
                        "settings": settings}, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
@@ -90,7 +107,7 @@ def _recover_truncated_extraction(text):
     return {"entities": entities, "triples": triples}
 
 
-def parse_extraction(text):
+def parse_extraction(text, *, source_sentences=None):
     """Return (parsed|None, error|None, n_malformed). Malformed triples/entities are dropped and
     counted (reported by `pilot-report`); they are not part of the raw graph."""
     t = _FENCE.sub("", (text or "").strip())
@@ -129,8 +146,19 @@ def parse_extraction(text):
             continue
         sid = t_.get("sent_id")
         sid = sid if isinstance(sid, int) and not isinstance(sid, bool) else None
-        trips.append({"head": str(t_["head"]), "relation": str(t_["relation"]).strip(),
-                      "tail": str(t_["tail"]), "sent_id": sid, "quote": str(t_.get("quote", ""))})
+        triple = {"head": str(t_["head"]), "relation": str(t_["relation"]).strip(),
+                  "tail": str(t_["tail"]), "sent_id": sid, "quote": str(t_.get("quote", ""))}
+        if source_sentences is not None:
+            ids = t_.get("evidence_ids")
+            if (isinstance(ids, list) and 1 <= len(ids) <= 2
+                    and all(type(i) is int and 0 <= i < len(source_sentences)
+                            and source_sentences[i].strip() for i in ids)):
+                ids = list(dict.fromkeys(ids))
+                triple.update(evidence_ids=ids, sent_id=ids[0], quote="\n".join(source_sentences[i] for i in ids))
+            else:
+                # Missing evidence does not remove a factual prediction from raw evaluation.
+                triple.update(evidence_ids=[], sent_id=None, quote="")
+        trips.append(triple)
     return {"entities": ents, "triples": trips}, "partial_json_recovered" if partial else None, bad
 
 
@@ -148,12 +176,36 @@ def load_raw(path):
             if not line.strip():
                 continue
             r = json.loads(line)
-            parsed, err, bad = parse_extraction(r.get("raw"))
+            parsed, err, bad = parse_extraction(r.get("raw"), source_sentences=r.get("source_sentences"))
             if parsed is not None:
                 attach_ids(r["doc_id"], parsed)
-            r["parsed"], r["parse_error"], r["malformed"] = parsed, err or r.get("error"), bad
+            r["parsed"] = parsed
+            r["parse_error"] = r.get("group_parse_error") or err or r.get("error")
+            r["malformed"] = r.get("group_malformed", bad)
             out[r["doc_id"]] = r
     return out
+
+
+def export_triples(raw_path, records=None):
+    """Write one directly readable graph record per document beside the response cache."""
+    raw_path = pathlib.Path(raw_path)
+    if records is None:
+        records = load_raw(raw_path)
+    target = raw_path.with_suffix('.triples.jsonl')
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        staged = pathlib.Path(directory) / target.name
+        with staged.open('w', encoding='utf-8', newline='\n') as stream:
+            for doc_id, record in sorted(records.items()):
+                graph = record['parsed']
+                row = {
+                    'doc_id': doc_id, 'title': record.get('title'), 'split': record['split'],
+                    'parse_status': ('failed' if graph is None else
+                                     'recovered' if record.get('parse_error') else 'normal'),
+                    **(graph if graph is not None else {'entities': [], 'triples': []}),
+                }
+                stream.write(json.dumps(row, ensure_ascii=False) + '\n')
+        staged.replace(target)
+    return target
 
 
 def validate_test_raw(cfg, raw, schema, docs):
@@ -166,57 +218,114 @@ def validate_test_raw(cfg, raw, schema, docs):
             raise ValueError(f'TEST raw record {doc_id} has a different split or extractor fingerprint')
 
 
-def run_extract(cfg, split, n, start, out_path, log=print):
-    if split == "test":
+def request_extraction(cfg, backend, system, user, output, doc, schema):
+    error = "request_failed: no attempts configured"
+    for attempt in range(cfg["extractor"].get("retries", 2) + 1):
+        try:
+            # Only the test-only mock can read gold from meta.
+            response = backend.generate(system, user, output, meta={"kind": "extract", "doc": doc, "schema": schema})
+            return dict(raw=response["text"], usage=response["usage"], latency=response["latency"], error=None)
+        except Exception as exc:
+            error = f"request_failed: {type(exc).__name__}: {exc}"
+            time.sleep(2 * (attempt + 1))
+    return dict(raw=None, usage=None, latency=None, error=error)
+
+
+def merge_group_responses(responses, source_sentences):
+    entities, triples = [], []
+    malformed, parsed_count, recovered, stray = 0, 0, False, 0
+    for index, response in enumerate(responses, 1):
+        parsed, parse_error, bad = parse_extraction(response["raw"], source_sentences=source_sentences)
+        malformed += bad
+        if parsed is None:
+            continue
+        parsed_count += 1
+        recovered |= bool(parse_error)
+        prefix = f"g{index}:"
+        entities.extend(dict(e, id=prefix + e["id"]) for e in parsed["entities"])
+        allowed = set(response["relations"])
+        for triple in parsed["triples"]:
+            if triple["relation"] in allowed:
+                triples.append(dict(triple, head=prefix + triple["head"], tail=prefix + triple["tail"]))
+            else:
+                stray += 1
+    error = next((response["error"] for response in responses if response["error"]), None)
+    usage = {key: sum((response["usage"] or {}).get(key) or 0 for response in responses)
+             for key in ("prompt_tokens", "completion_tokens")}
+    parse_error = ("invalid_json_or_shape" if not parsed_count else
+                   "partial_json_recovered" if recovered or parsed_count < len(responses) else None)
+    raw = json.dumps(dict(entities=entities, triples=triples), ensure_ascii=False) if parsed_count else "null"
+    return dict(raw=raw, usage=usage, latency=sum(r["latency"] or 0 for r in responses), error=error,
+                groups=responses, group_parse_error=parse_error, group_malformed=malformed,
+                group_outside_schema=stray)
+
+
+def run_extract(cfg, split, n, start, out_path, log=print, *, progress=None, allow_unfrozen_test=False, doc_ids=None):
+    """Generate raw responses and report completed, requested, and cached document counts."""
+    if split == "test" and not allow_unfrozen_test:
         from .freeze import assert_test_frozen
         assert_test_frozen(cfg)
     schema = load_schema(cfg)
     docs = load_split(rpath(cfg, cfg["paths"][split]))
-    ids = list(range(start, len(docs) if n is None else min(len(docs), start + n)))
+    ids = (list(range(start, len(docs) if n is None else min(len(docs), start + n)))
+           if doc_ids is None else sorted(set(doc_ids)))
+    if any(type(i) is not int or not 0 <= i < len(docs) for i in ids):
+        raise ValueError(f"Invalid document ID for {split}.")
     backend = make_backend(cfg["extractor"])
-    system = build_system_prompt(cfg, schema)
-    oschema = output_schema(cfg, schema)
+    requests = [(group, build_system_prompt(cfg, group), output_schema(cfg, group))
+                for group in relation_groups(cfg, schema)]
     fp = fingerprint(cfg, schema, split)
     out_path = pathlib.Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    done = set()
+    existing = {}
     if out_path.exists():
         with open(out_path, encoding="utf-8") as f:
             for line in f:
                 if not line.strip():
                     continue
                 record = json.loads(line)
-                if record.get("fingerprint") != fp:
+                if record.get("fingerprint") != fp or record.get("split") != split:
                     raise ValueError(
                         f"{out_path} contains records from a different extractor configuration "
                         f"(doc_id={record.get('doc_id')}). Use a new --out path for this run."
                     )
-                if record.get("error") is None and record.get("raw") is not None:
-                    done.add(record["doc_id"])
+                existing[record["doc_id"]] = record
+    done = {i for i, record in existing.items() if not record.get("error") and record.get("raw") is not None}
     todo = [i for i in ids if i not in done]
-    log(f"{len(ids)} docs requested, {len(done & set(ids))} already done, {len(todo)} to run "
+    cached = len(ids) - len(todo)
+    log(f"{len(ids)} docs requested, {cached} already done, {len(todo)} to run "
         f"(model={cfg['extractor']['model']}, fingerprint={fp})")
+    if progress:
+        progress(cached, len(ids), cached)
     t0 = time.time()
     with open(out_path, "a", encoding="utf-8") as f:
         for k, i in enumerate(todo, 1):
             doc = docs[i]
             rec = {"doc_id": i, "title": doc["title"], "split": split, "fingerprint": fp,
                    "model": cfg["extractor"]["model"]}
-            last = None
-            for attempt in range(cfg["extractor"].get("retries", 2) + 1):
-                try:
-                    # Gold annotations are NOT in the prompt. `meta` is read only by the test-only mock.
-                    res = backend.generate(system, doc_to_prompt_text(doc), oschema,
-                                           meta={"kind": "extract", "doc": doc, "schema": schema})
-                    rec.update(raw=res["text"], usage=res["usage"], latency=res["latency"], error=None)
-                    break
-                except Exception as e:  # network / server error
-                    last = f"request_failed: {type(e).__name__}: {e}"
-                    time.sleep(2 * (attempt + 1))
+            if cfg['extractor'].get('evidence_ids'):
+                rec['source_sentences'] = sentences(doc)
+            user = doc_to_prompt_text(doc)
+            if len(requests) == 1:
+                group, system, output = requests[0]
+                rec.update(request_extraction(cfg, backend, system, user, output, doc, group))
             else:
-                rec.update(raw=None, usage=None, latency=None, error=last)
+                previous = {tuple(r["relations"]): r for r in existing.get(i, {}).get("groups", [])
+                            if r["raw"] is not None and not r["error"]}
+                responses = []
+                for group, system, output in requests:
+                    relations = list(group["relations"])
+                    response = previous.get(tuple(relations))
+                    if response is None:
+                        response = dict(relations=relations,
+                                        **request_extraction(cfg, backend, system, user, output, doc, group))
+                    responses.append(response)
+                rec.update(merge_group_responses(responses, rec.get("source_sentences")))
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
-            if k % 10 == 0 or k == len(todo):
+            if progress:
+                progress(cached + k, len(ids), cached)
+            elif k % 10 == 0 or k == len(todo):
                 el = time.time() - t0
                 log(f"  {k}/{len(todo)} done, {el:.0f}s elapsed, ~{el / k * (len(todo) - k):.0f}s left")
+    export_triples(out_path)

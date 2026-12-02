@@ -1,7 +1,0 @@
-edge_key,document_support,quote_support,reason,label_source
-8|e1|P131|e3,yes,yes,Sentence 0 explicitly locates publication of the newspaper in Sacramento. The cited sentence supplies that connection.,AI-assisted provisional
-8|e1|P150|e3,no,no,Sentence 0 places publication in Sacramento. The newspaper does not contain the city as a subdivision.,AI-assisted provisional
-8|e1|P264|e2,no,no,Sentence 3 calls the newspaper the company's flagship. The cited mascot description and ownership relationship do not establish a record label.,AI-assisted provisional
-8|e2|P17|e4,no,no,Sentence 0 locates the newspaper in California and names the United States as country. It does not locate the company in California or establish California as a country.,AI-assisted provisional
-8|e1|P463|e2,uncertain,no,Sentence 3 calls the newspaper the company's flagship. The distinction between a corporate property and organizational membership is ambiguous under this schema description. The citation concerns the mascot.,AI-assisted provisional
-9|e1|P495|e6,no,no,Sentences 0–3 place the monument in Cambodia and identify Soviet origin only for its artistic style. The citation does not assert Soviet origin for the monument.,AI-assisted provisional

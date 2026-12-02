@@ -1,3 +1,4 @@
+import os
 import pathlib
 import yaml
 
@@ -14,4 +15,4 @@ def load_config(path="config.yaml"):
 def rpath(cfg, rel):
     """Resolve a path from config relative to the config file's directory."""
     p = pathlib.Path(rel)
-    return p if p.is_absolute() else pathlib.Path(cfg["_root"]) / p
+    return pathlib.Path(os.path.normpath(p if p.is_absolute() else pathlib.Path(cfg["_root"]) / p))

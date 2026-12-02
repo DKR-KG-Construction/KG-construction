@@ -1,0 +1,6 @@
+{
+  "recommended_prompt": "evidence_fewshot",
+  "schema_size": 10,
+  "run_dir": "candidates/top_10/evidence_fewshot",
+  "rule": "Highest pooled raw F1, then mean F1."
+}

@@ -11,7 +11,7 @@ from .data import gold_triples, load_split
 from .extract import load_raw, validate_test_raw
 from .judge import Judge
 from .matching import map_entities
-from .pipeline import ALL_FLAGS, MAIN, DocRun, config_name
+from .pipeline import ALL_FLAGS, FLAGS_BY_NAME, MAIN, DocRun, config_name
 from .schema import load_schema
 from .stats import mean_std
 
@@ -62,14 +62,24 @@ def aggregate(counts_list):
     prec = s["correct_edges"] / E if E else float("nan")
     uprec = s["tp_unique"] / E if E else float("nan")
     rec = s["tp_unique"] / s["gold"] if s["gold"] else float("nan")
-    f1 = (2 * uprec * rec / (uprec + rec) if (uprec + rec) > 0 else 0.0) if E and s['gold'] else float("nan")
+    f1 = float("nan")
+    if s["gold"]:
+        f1 = 2 * uprec * rec / (uprec + rec) if s["tp_unique"] else 0.0
     ret = s["kept_raw"] / s["raw_total"] if s["raw_total"] else float("nan")
     crem = s["correct_removed"] / s["raw_correct"] if s["raw_correct"] else float("nan")
     return {**s, "precision": prec, "unique_precision": uprec, "recall": rec, "f1": f1,
             "retention_raw": ret, "correct_removed_share": crem}
 
 
-def evaluate_all(cfg, raw_path, split="dev", configs="all", log=print, use_judge=True, results_dir=None):
+def evaluate_all(cfg, raw_path, split="dev", configs="all", log=print, use_judge=True, results_dir=None,
+                 *, progress=None):
+    if configs == "all":
+        flags = ALL_FLAGS
+    else:
+        selected = MAIN if configs == "main" else [configs] if isinstance(configs, str) else list(configs)
+        if not selected or not set(selected) <= FLAGS_BY_NAME.keys():
+            raise ValueError(f'Unknown or empty repair combination selection: {selected}')
+        flags = [f for f in ALL_FLAGS if config_name(*f) in selected]
     if split == "test":
         from .freeze import assert_test_frozen
         assert_test_frozen(cfg)
@@ -82,10 +92,11 @@ def evaluate_all(cfg, raw_path, split="dev", configs="all", log=print, use_judge
     log(f'P provenance mode: {provenance_mode}')
     pool = sorted(raw)
     judge = Judge(cfg, schema) if use_judge and cfg["judge"].get("enabled", True) else None
-    flags = ALL_FLAGS if configs == "all" else [f for f in ALL_FLAGS if config_name(*f) in MAIN]
     rels = set(schema["relations"])
     per_doc = {}
     audit = []
+    if progress:
+        progress(0, len(pool))
     for n, doc_id in enumerate(pool, 1):
         doc, rec = docs[doc_id], raw[doc_id]
         run = DocRun(doc, rec["parsed"], schema, cfg, judge)
@@ -100,7 +111,9 @@ def evaluate_all(cfg, raw_path, split="dev", configs="all", log=print, use_judge
             c["parse_fail"] = int(rec["parsed"] is None)
             c["parse_recovered"] = int(rec.get("parse_error") == "partial_json_recovered")
             per_doc[(doc_id, config_name(*f))] = c
-        if n % 25 == 0:
+        if progress:
+            progress(n, len(pool))
+        elif n % 25 == 0:
             log(f"  evaluated {n}/{len(pool)} docs" + (f" (judge calls so far: {judge.calls})" if judge else ""))
     res_dir = pathlib.Path(results_dir) if results_dir else pathlib.Path(rpath(cfg, cfg["paths"]["results_dir"]))
     res_dir.mkdir(parents=True, exist_ok=True)

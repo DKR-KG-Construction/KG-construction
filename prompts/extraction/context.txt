@@ -1,0 +1,2 @@
+{{BASELINE}}
+Include distinct supported relations even when their entities are referenced indirectly. When a sentence expresses a relation, use the immediately preceding or following sentence to resolve an unambiguous pronoun or shortened name. Cite the sentence that expresses the relation and copy the quote exactly from that sentence.

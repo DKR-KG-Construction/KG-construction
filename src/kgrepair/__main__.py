@@ -49,7 +49,16 @@ def main(argv=None):
     sp.add_argument("--labels", default="annotation/proposal_test/annotator1.csv")
     sp.add_argument("--labels2", default="annotation/proposal_test/annotator2.csv")
     sp.add_argument("--sample-dir", default="annotation/proposal_test")
+    from .workflow_cli import add_arguments, run_workflow
+    workflow = sub.add_parser("workflow", help="run the experiment stages")
+    add_arguments(workflow)
     a = ap.parse_args(argv)
+    if a.cmd == "workflow":
+        try:
+            run_workflow(a)
+        except (FileNotFoundError, ValueError, RuntimeError) as exc:
+            workflow.exit(1, f"{exc}\n")
+        return 0
     cfg = load_config(a.config)
 
     if a.cmd == "build-schema":

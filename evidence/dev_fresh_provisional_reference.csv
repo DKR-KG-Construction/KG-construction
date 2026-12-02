@@ -1,8 +1,0 @@
-edge_key,document_support,quote_support,reason,label_source
-5|e1|P161|e4,no,no,Sentences 0 and 1 identify the film and actor. Sentence 9 identifies Zinga as Robeson's character. The asserted head is an actor and the tail is a character.,AI-assisted provisional
-5|e1|P27|e3,no,no,Sentence 2 describes Gaetano Donizetti as a historical composer. It gives no country of citizenship for Robeson.,AI-assisted provisional
-6|e1|P175|e2,no,no,Sentence 0 names the producer. Sentence 3 describes professional soccer players performing demonstrations. Production is a different relation.,AI-assisted provisional
-7|e1|P131|e2,uncertain,uncertain,Sentence 0 identifies Ankara as the province and describes the company as Turkish. The inferred country location is plausible but the schema leaves the country versus administrative area distinction ambiguous.,AI-assisted provisional
-7|e1|P150|e3,no,no,Sentence 0 places the company in a province. It supplies the inverse containment direction and does not make the company an administrative entity.,AI-assisted provisional
-7|e1|P264|e5,no,no,Sentence 2 names Aselsan as a shareholder. Neither the document nor the citation establishes a record-label relation.,AI-assisted provisional
-7|e1|P264|e6,no,no,Sentence 2 names MKEK as a shareholder. The citation concerns a certification and supplies no record-label relation.,AI-assisted provisional

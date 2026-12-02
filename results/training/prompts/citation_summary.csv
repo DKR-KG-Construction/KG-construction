@@ -1,0 +1,7 @@
+﻿prompt,raw_predictions,audited,facts_correct,quotes_supporting,correct_and_supported,uncertain,quote_support_among_correct,estimated_correct_supported_per_doc
+baseline,406,15,2,2,2,0,1.0,0.43306666666666666
+compact,515,15,2,1,1,0,0.5,0.27466666666666667
+context,683,15,0,0,0,0,,0.0
+evidence,416,15,2,2,2,0,1.0,0.44373333333333337
+evidence_fewshot,839,15,2,1,1,0,0.5,0.4474666666666666
+evidence_grouped,681,15,2,1,1,0,0.5,0.36319999999999997

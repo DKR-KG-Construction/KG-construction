@@ -1,6 +1,0 @@
-raw_id,label,reason
-8:0,no,Sentence 2 names a distribution boundary. Stockton did not perform a work.
-9:0,yes,Sentence 2 explicitly locates the monument at Botum Park.
-9:1,no,Sentence 1 names the regime that built the monument. It is not a country location.
-9:2,no,Sentence 2 says the monument is near the Royal Palace. The palace is not a subdivision of the monument.
-9:3,no,Sentence 1 mentions the Khmer Rouge regime as the regime overthrown. The relation is not record label.
